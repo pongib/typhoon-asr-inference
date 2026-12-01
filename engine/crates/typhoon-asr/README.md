@@ -60,4 +60,5 @@ println!("{}", transcript.text); // also: tokens, frames, timing
 
 Models, benchmarks, the server's API, keyword boosting and how the engine is checked against NeMo:
 [github.com/pongib/typhoon-asr-inference](https://github.com/pongib/typhoon-asr-inference).
-The checkpoints are not part of this package; they have their own licence (see their model cards).
+The code is licensed under the Apache License 2.0. The checkpoints are not part of this package;
+they have their own licence (see their model cards).
