@@ -1,0 +1,190 @@
+# Values of the typhoon-asr chart. README.md next to this file explains the choices;
+# docs/deployment.md of the repository has the measurements behind the defaults.
+
+image:
+  # required: where you pushed the image built from engine/deploy/Dockerfile
+  repository: ""
+  # defaults to the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# ignored when autoscaling.enabled
+replicaCount: 2
+
+server:
+  # worker threads = requests decoded at once; keep it equal to the CPUs requested below
+  workers: 4
+  # seconds the pod keeps serving after SIGTERM while /healthz already answers 503, so the
+  # Service has dropped it before the listener closes (20 lost no request in the load tests)
+  drainDelay: 20
+  # the longest audio one request may carry, in seconds (0 = no limit); a longer one gets 413.
+  # Time and memory grow faster than the audio: five minutes take the 115M model about 30 s of
+  # one core, ten minutes about two minutes, and two 30-minute files at once had a pod with the
+  # default memory limit killed.
+  maxAudio: 300
+  # the longest request you expect, in seconds (what maxAudio of audio takes, with some room)
+  longestRequest: 40
+  # When drainDelay is over, a stopping pod ends its streaming sessions itself (the final of the
+  # open segment, then `done` with "reason": "shutdown"), so their clients can connect again. This
+  # is how many seconds a session that is still finishing gets after the listener has closed.
+  drainStreams: 10
+  # terminationGracePeriodSeconds = drainDelay + the larger of longestRequest and drainStreams
+  # the model a request without `model` gets (default: the first directory under /models)
+  defaultModel: ""
+  # > 1: a worker that finds requests waiting takes up to this many through the engine together
+  batch: 1
+  streaming:
+    # seconds without any message from the client before the server ends a streaming session
+    # as if the client had said end (0 = never)
+    idleTimeout: 60
+    # seconds of audio a session may hold undecoded before the server stops reading its socket
+    backlog: 30
+  # further flags of typhoon-asr-edge-server, e.g. ["--att-context=70,6", "--patch=off"]
+  extraArgs: []
+  # further environment variables, in the Kubernetes form [{name: ..., value: ...}]
+  extraEnv: []
+
+apiKey:
+  # the master key of the API. Set it here (the chart then creates a Secret), or name a Secret
+  # you manage; with neither the API is open to whoever reaches the Service.
+  value: ""
+  existingSecret: ""
+  # the key of the Secret that holds it
+  secretKey: api-key
+
+models:
+  # where /models comes from:
+  #   image     the image carries the exported models (the Dockerfile's default)
+  #   pvc       a PersistentVolumeClaim you provide (existingClaim), mounted read-only
+  #   hostPath  a directory of the node (hostPath.path), mounted read-only
+  source: image
+  existingClaim: ""
+  hostPath:
+    path: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  # WebSocket streaming needs a proxy that passes the upgrade and whose read timeout is longer
+  # than server.streaming.idleTimeout, e.g. for ingress-nginx:
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+  #   nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+  annotations: {}
+  hosts:
+    - host: asr.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: "4"
+    memory: 2Gi
+  limits:
+    cpu: "4"
+    memory: 4Gi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 48
+  # The Pods metric the HorizontalPodAutoscaler reads: requests queued or being decoded per pod.
+  # It has to be served through the custom metrics API (prometheus-adapter, or on GKE managed
+  # Prometheus with the Stackdriver adapter, where the name is
+  # "prometheus.googleapis.com|asr_inflight|gauge").
+  metricName: asr_inflight
+  # average per pod to hold; empty = server.workers (one request per worker thread)
+  target: ""
+  # also scale on open streaming sessions per pod (0 = off). The metric is asr_stream_sessions,
+  # or streamMetricName when the adapter calls it otherwise.
+  streamSessionsTarget: 0
+  streamMetricName: asr_stream_sessions
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - type: Percent
+          value: 200
+          periodSeconds: 15
+        - type: Pods
+          value: 16
+          periodSeconds: 15
+    scaleDown:
+      # a dip in traffic should not drop pods that are needed again a minute later
+      stabilizationWindowSeconds: 180
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 60
+
+podDisruptionBudget:
+  # node drains take one pod at a time
+  enabled: true
+  maxUnavailable: 1
+
+metrics:
+  # prometheus.io/* annotations on the pods, for a Prometheus that discovers targets by them
+  podAnnotations: true
+  # a ServiceMonitor (needs the Prometheus Operator's CRDs)
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    labels: {}
+  # a PodMonitoring (GKE managed Prometheus)
+  gkePodMonitoring:
+    enabled: false
+    interval: 15s
+
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# The server needs no privilege and writes no file: it runs as an ordinary user on a read-only
+# root filesystem.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+probes:
+  # the models are loaded and every worker is warmed up before the port opens: allow for it
+  startup:
+    periodSeconds: 2
+    failureThreshold: 150
+  readiness:
+    periodSeconds: 3
+    failureThreshold: 1
+  liveness:
+    periodSeconds: 10
+    failureThreshold: 3
+
+# The AMX path needs Sapphire Rapids or later: label the nodes that have it and select them here,
+# e.g. {cpu-feature: amx}. Without AMX the server runs on its f32 path, several times slower.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""

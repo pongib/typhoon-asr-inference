@@ -1,0 +1,31 @@
+[package]
+name = "typhoon-asr-edge-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "HTTP / WebSocket server of the Typhoon ASR CPU inference engine"
+
+[[bin]]
+name = "typhoon-asr-edge-server"
+path = "src/main.rs"
+
+[dependencies]
+typhoon-asr-edge = { path = "../typhoon-asr-edge" }
+anyhow = "1"
+axum = { version = "0.7", features = ["multipart", "ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "process", "io-util", "time"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hound = "3"
+crossbeam-channel = "0.5"
+rayon = "1"
+tower-http = { version = "0.5", features = ["cors", "fs"] }
+rand = "0.8"
+
+[dev-dependencies]
+# the streaming endpoint is tested through a WebSocket client (the crate axum's own sockets are built on)
+tokio-tungstenite = "0.24"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

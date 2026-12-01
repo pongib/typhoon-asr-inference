@@ -1,0 +1,47 @@
+# Autoscaling for deployment.yaml: scale on the queue depth the server exports, and take pods away
+# slowly and one node at a time. Read docs/deployment.md first.
+#
+# The HPA reads `asr_inflight` (requests queued or being decoded, per pod) as a Pods metric, so the
+# cluster needs something that serves it through the custom metrics API:
+#   - prometheus-adapter in front of a Prometheus that scrapes the pods' /metrics, or
+#   - on GKE, managed Prometheus (a PodMonitoring for port `http`, path /metrics) plus the
+#     custom-metrics Stackdriver adapter; the metric is then called
+#     `prometheus.googleapis.com|asr_inflight|gauge` - use that name below.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: typhoon-asr
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: typhoon-asr }
+  minReplicas: 2
+  maxReplicas: 48
+  metrics:
+    - type: Pods
+      pods:
+        metric: { name: asr_inflight }
+        # one request per worker: the target is the pod's --workers. A higher target keeps fewer
+        # pods and leaves requests queueing however fast the HPA reacts.
+        target: { type: AverageValue, averageValue: "4" }
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - { type: Percent, value: 200, periodSeconds: 15 }
+        - { type: Pods, value: 16, periodSeconds: 15 }
+    scaleDown:
+      # a dip in traffic should not drop pods that are needed again a minute later
+      stabilizationWindowSeconds: 180
+      selectPolicy: Max
+      policies:
+        - { type: Pods, value: 4, periodSeconds: 60 }
+---
+# node drains (cluster-autoscaler scale-down, upgrades) take one pod at a time
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: typhoon-asr
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app: typhoon-asr }

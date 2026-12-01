@@ -1,0 +1,164 @@
+{{- $source := .Values.models.source -}}
+{{- if not (has $source (list "image" "pvc" "hostPath")) -}}
+{{- fail (printf "models.source is `%s`: it has to be image, pvc or hostPath" $source) -}}
+{{- end -}}
+{{- $keySecret := include "typhoon-asr.apiKeySecret" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "typhoon-asr.fullname" . }}
+  labels:
+    {{- include "typhoon-asr.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "typhoon-asr.selectorLabels" . | nindent 6 }}
+  # a rollout adds the new pods first: the Service never has fewer than it had
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "typhoon-asr.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # a new key restarts the pods
+        checksum/api-key: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- if .Values.metrics.podAnnotations }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "typhoon-asr.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      # the drain, then the longest request still in flight or the wait for the open streaming sessions
+      terminationGracePeriodSeconds: {{ add (int .Values.server.drainDelay) (max (int .Values.server.longestRequest) (int .Values.server.drainStreams)) }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: "{{ required "image.repository is required: where you pushed the image built from engine/deploy/Dockerfile" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # appended to the image's entrypoint: typhoon-asr-edge-server --port 8080 --models-dir /models
+          args:
+            - --workers={{ .Values.server.workers }}
+            - --drain-delay={{ .Values.server.drainDelay }}
+            - --stream-idle-timeout={{ .Values.server.streaming.idleTimeout }}
+            - --stream-backlog={{ .Values.server.streaming.backlog }}
+            - --drain-streams={{ .Values.server.drainStreams }}
+            - --max-audio={{ .Values.server.maxAudio }}
+            {{- with .Values.server.defaultModel }}
+            - --default-model={{ . }}
+            {{- end }}
+            {{- if gt (int .Values.server.batch) 1 }}
+            - --batch={{ .Values.server.batch }}
+            {{- end }}
+            {{- range .Values.server.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- if or $keySecret .Values.server.extraEnv }}
+          env:
+            {{- if $keySecret }}
+            - name: TYPHOON_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $keySecret }}
+                  key: {{ .Values.apiKey.secretKey }}
+            {{- end }}
+            {{- with .Values.server.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # the port opens when the models are loaded and every worker is warm
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          # /healthz answers 503 from the moment the pod is asked to stop: the Service drops it
+          # while it finishes its requests
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          # /livez stays 200 until the process exits: a draining pod is not restarted
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if ne $source "image" }}
+            - name: models
+              mountPath: /models
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if eq $source "pvc" }}
+        - name: models
+          persistentVolumeClaim:
+            claimName: {{ required "models.existingClaim is required when models.source is pvc" .Values.models.existingClaim }}
+            readOnly: true
+        {{- else if eq $source "hostPath" }}
+        - name: models
+          hostPath:
+            path: {{ required "models.hostPath.path is required when models.source is hostPath" .Values.models.hostPath.path }}
+            type: Directory
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

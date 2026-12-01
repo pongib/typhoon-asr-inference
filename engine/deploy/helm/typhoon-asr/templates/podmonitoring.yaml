@@ -1,0 +1,16 @@
+{{- if .Values.metrics.gkePodMonitoring.enabled }}
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ include "typhoon-asr.fullname" . }}
+  labels:
+    {{- include "typhoon-asr.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "typhoon-asr.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.gkePodMonitoring.interval }}
+{{- end }}

@@ -1,0 +1,60 @@
+# every optional part switched on, to render and lint all templates
+image:
+  repository: registry.example.com/typhoon-asr-edge-server
+  tag: "0.1.0"
+imagePullSecrets:
+  - name: registry-credentials
+server:
+  workers: 8
+  defaultModel: typhoon-asr-realtime
+  batch: 8
+  drainStreams: 60
+  streaming:
+    idleTimeout: 90
+    backlog: 20
+  extraArgs: ["--att-context=70,6"]
+  extraEnv:
+    - name: TYPHOON_KWS_THETA
+      value: "0.3,0.1"
+apiKey:
+  value: change-me
+models:
+  source: pvc
+  existingClaim: asr-models
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+  hosts:
+    - host: asr.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: asr-example-com
+      hosts: [asr.example.com]
+resources:
+  requests: {cpu: "8", memory: 3Gi}
+  limits: {cpu: "8", memory: 6Gi}
+autoscaling:
+  enabled: true
+  streamSessionsTarget: 50
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels: {release: prometheus}
+  gkePodMonitoring:
+    enabled: true
+serviceAccount:
+  create: true
+nodeSelector:
+  cpu-feature: amx
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: typhoon-asr

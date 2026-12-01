@@ -1,0 +1,129 @@
+# How the engine is checked
+
+A reimplementation of a neural network can be subtly wrong and still produce plausible text. The
+engine is therefore held to NeMo at three levels — tensors, transcripts, error rates — and every
+change to it is held to the previous build.
+
+## 1. Tensor by tensor against NeMo
+
+`engine/tools/dump_reference.py` runs a few utterances through NeMo and writes what NeMo computed
+at every stage; `typhoon-asr-edge verify` runs the same audio through the engine and compares.
+
+```bash
+# an environment with NeMo, e.g.  pip install "nemo_toolkit[asr]==2.4.0" torch==2.8.0 soundfile
+python engine/tools/dump_reference.py --nemo typhoon-asr-realtime.nemo \
+    --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-realtime
+
+engine/target/release/typhoon-asr-edge verify --model models/typhoon-asr-realtime --ref engine_ref/typhoon-asr-realtime
+```
+
+```
+== 108-108913-46 (37764 samples)
+  frames: got 237 want 237
+  feats        max|d| 9.887e-5  mean|d| 6.436e-7  rel 7.711e-7  (n=18960)
+  enc frames: got 30 want 30
+  pre_encode   max|d| 4.196e-4  mean|d| 6.924e-5  rel 1.992e-6  (n=15360)
+  xscaled      max|d| 9.475e-3  mean|d| 1.567e-3  rel 1.992e-6  (n=15360)
+  pos_emb      max|d| 9.537e-7  mean|d| 4.349e-9  rel 7.595e-9  (n=30208)
+  layer0       max|d| 1.068e-4  mean|d| 1.478e-5  rel 1.759e-6  (n=15360)
+  encoder      max|d| 8.583e-6  mean|d| 1.234e-7  rel 1.527e-6  (n=15360)
+  rnnt tokens MATCH (got 8 want 8), timestamps MATCH
+  rnnt text   MATCH
+...
+ALL MATCH (f32 (Accelerate, 160 linears))
+```
+
+Per utterance: the log-mel features, the output of the subsampling, the scaled input and the
+positional encoding, the first conformer layer, the encoder output and — for a hybrid checkpoint —
+the CTC log-probabilities, each with its largest and mean absolute difference; then the decoded
+token ids and the frames they were emitted on, which have to be NeMo's exactly. The dumps are
+plain little-endian f32 files with a `meta.json`, so they can be made once on a machine with NeMo
+and copied anywhere.
+
+The last line names the path that ran. On an AMX machine run it twice — as it is (bf16) and with
+`TYPHOON_NO_AMX=1` (f32) — since the two paths share little code below the layer level. On the
+bf16 path the tensor differences are larger (rounding to 16 bits) and the tokens of the
+verification clips are still NeMo's.
+
+## 2. Transcripts and error rates over whole test sets
+
+`bench` writes every hypothesis; `baseline/bench_nemo.py --mode cer` does the same for NeMo, and
+`engine/tools/score.py` scores both with one piece of code and counts identical transcripts
+([performance.md](performance.md#reproducing) has the commands). For `typhoon-asr-realtime`:
+
+| set | CER, NeMo | CER, engine (AMX bf16) | identical transcripts |
+|---|---|---|---|
+| gs2_bench (1,000) | 5.47 | 5.49 | 98.5 % |
+| TVSpeech (570) | 8.35 | 8.34 | 91.6 % |
+| thai-contextasr-bench (2,062) | 10.34 | 10.36 | 95.0 % |
+
+A transcript that differs is a greedy decision between two tokens whose scores are almost equal;
+which way it falls changes with bf16 rounding, and in NeMo itself with the batch size and the
+numeric precision. That is why the gate is the error rate (within 0.02 of NeMo's) together with
+`verify`, and not 100 % identical strings.
+
+## 3. Against the previous build
+
+Optimisations must not change the output at all. The rule for every change to a kernel or to the
+decoder:
+
+- `verify` stays `ALL MATCH` on both paths;
+- the transcripts of the test sets are identical, string for string, to the previous build's
+  (`bench --out` before and after, then compare the `hyp` fields);
+- a new vector or tile code path has a unit test that it produces the bits of the scalar code it
+  replaces, and an environment switch that turns the old path back on for A/B timing
+  ([architecture.md](architecture.md#environment-switches)).
+
+`typhoon-asr-edge batch` applies the same idea to batching: it transcribes a manifest in batches
+and one utterance at a time and compares tokens, frames and the encoder output bit for bit.
+For keyword boosting, `spot --check` runs every (utterance, list) pair through the code path the
+server uses and counts differing lines, and `kws_api_check.py --ref` does it through HTTP.
+
+## 4. Proofs and model checking
+
+Some parts of the engine have properties that tests can only sample, so they are also checked
+formally ([../formal/README.md](../formal/README.md) has the statements and what each model
+leaves out):
+
+- **Lean 4** (`formal/lean`, no dependencies beyond core Lean), theorems for every input:
+  - the card recipe's spotter skips a keyword when an upper bound on its best alignment is below
+    the threshold. Two of the three bounds are proved to be upper bounds, so pruning never drops a
+    spot the full search would keep; and the overlap rule is proved to keep pairwise disjoint spots
+    and to drop a candidate only for a kept spot of at least its score;
+  - the verified pipeline's spotter: the bound in front of it never gives up a surface that would
+    have passed the gate, whatever limits a verifier file sets; a spot's numbers belong to one
+    path; and the search without a waiting limit is exactly the Python original's search with its
+    limit, on any vocabulary that holds each of its characters as a piece (a unit test checks the
+    public vocabularies) — together with one small input on which a limit that counts the frames
+    really waited does lose a name with a pause in it. The model of this spotter is also run: a
+    unit test compares the code with the model's answers on 2,000 generated inputs;
+  - what is written once the verifier has scored the candidates: only candidates at or above
+    their threshold, never two on the same frame, in time order, and a candidate is only displaced
+    by one that is at least as probable.
+- **TLA+** (`formal/tla`, checked with TLC), every interleaving of a small configuration: the
+  spin-waiting thread pool (every task of every parallel region runs exactly once, no lost
+  wake-up, every call returns), the leader/follower batched decoder (no request answered twice,
+  none stranded), and the two kinds of streaming session (events reach the client in segment
+  order, nothing of a segment after its final, `done` last and with the right count, the queue to
+  the engine within its bound, and every session ends and its thread returns whatever the client
+  does — also one that stops sending without a word — and whenever the server is asked to stop).
+  Each specification has deliberately broken variants that TLC must reject, to show the model can
+  see the bug it guards against.
+
+```bash
+cd formal/lean && lake build                                   # Lean 4 via elan; the toolchain is pinned
+TLA2TOOLS=/path/to/tla2tools.jar formal/tla/run.sh             # TLC, any Java 11+
+```
+
+CI runs both on every push.
+
+## 5. Unit tests and CI
+
+`cargo test --release` in `engine/` runs the unit tests: bit-exactness of the vector paths against
+their references, the tokenizer against SentencePiece's own encodings, the keyword parser and
+spotter, the decoders, the VAD of the streaming endpoint. With exported weights under `models/`
+it also runs the streaming endpoint end to end (`tests/stream_sessions.rs`): a server process and
+WebSocket clients that send far faster than the engine decodes, go silent, send too much at once
+or leave, for both kinds of checkpoint. Tests that need AMX skip themselves on a CPU without it, and CI runs on
+hosted runners without AMX — so before a change to `amx.rs` is merged, the tests and `verify` have
+to be run on a Sapphire Rapids (or later) machine by hand.

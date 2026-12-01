@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # No build cache on purpose: engine/.cargo/config.toml compiles for the CPU of the machine
+      # that builds (target-cpu=native), and hosted runners of one label are not all the same CPU.
+      # The runners have no AMX, so this exercises the f32 paths (the gemm crate on x86-64,
+      # Accelerate on macOS); the AMX unit tests skip themselves on a CPU without it.
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+
+  tools:
+    name: python tools and the Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: python -m py_compile engine/tools/*.py baseline/*.py
+      # the Helm chart renders with each of its example value sets (helm is on the hosted runners)
+      - name: Helm chart
+        run: |
+          for v in minimal full hostpath; do
+            helm lint --strict engine/deploy/helm/typhoon-asr -f engine/deploy/helm/typhoon-asr/ci/$v-values.yaml
+            helm template asr engine/deploy/helm/typhoon-asr -f engine/deploy/helm/typhoon-asr/ci/$v-values.yaml > /dev/null
+          done
+
+  formal:
+    name: proofs and model checking
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Lean 4 through elan; formal/lean/lean-toolchain pins the version and there is nothing to
+      # fetch beyond the toolchain (no Mathlib). `lake build` fails when a proof no longer checks;
+      # an unfinished proof only warns, so the sources are searched for the word as well.
+      - name: Lean proofs
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          cd formal/lean
+          "$HOME/.elan/bin/lake" build
+          if grep -rnw "sorry" Kws.lean Kws/; then echo "unfinished proof"; exit 1; fi
+          # the answers the engine's unit test compares the spotter with are the model's
+          "$HOME/.elan/bin/lake" env lean --run PrintFixture.lean | cmp - kwspot_fixture.txt
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      # TLC from the TLA+ release; run.sh checks every specification and expects each deliberately
+      # broken variant to fail in the way its configuration names.
+      - name: TLA+ specifications
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          TLA2TOOLS="$RUNNER_TEMP/tla2tools.jar" sh formal/tla/run.sh

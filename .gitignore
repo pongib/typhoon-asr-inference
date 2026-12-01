@@ -1,0 +1,27 @@
+# build output
+target/
+
+# model directories hold exported weights (hundreds of MB): nothing in them is tracked except the
+# small config / vocabulary / verifier files of the public checkpoints
+models/*/*
+!models/typhoon-asr-realtime/*.json
+!models/typhoon-isan-asr-realtime/*.json
+!models/typhoon-asr-edge/*.json
+!models/typhoon-asr-edge-streaming/*.json
+*.nemo
+*.safetensors
+
+# evaluation data and NeMo reference dumps
+data/
+engine_ref/
+*.wav
+
+# python
+__pycache__/
+.venv*/
+
+# local settings
+.env
+.env.*
+.DS_Store
+*.log

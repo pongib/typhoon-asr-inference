@@ -1,0 +1,37 @@
+{{- if .Values.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "typhoon-asr.fullname" . }}
+  labels:
+    {{- include "typhoon-asr.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "typhoon-asr.fullname" . }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    # the queue depth: one request per worker thread is the level to hold
+    - type: Pods
+      pods:
+        metric:
+          name: {{ .Values.autoscaling.metricName | quote }}
+        target:
+          type: AverageValue
+          averageValue: {{ .Values.autoscaling.target | default .Values.server.workers | quote }}
+    {{- if gt (int .Values.autoscaling.streamSessionsTarget) 0 }}
+    - type: Pods
+      pods:
+        metric:
+          name: {{ .Values.autoscaling.streamMetricName | quote }}
+        target:
+          type: AverageValue
+          averageValue: {{ .Values.autoscaling.streamSessionsTarget | quote }}
+    {{- end }}
+  {{- with .Values.autoscaling.behavior }}
+  behavior:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

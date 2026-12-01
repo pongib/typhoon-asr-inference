@@ -1,0 +1,12 @@
+# models from a directory of the node, the API open, one pod
+image:
+  repository: typhoon-asr-edge-server
+  tag: local
+  pullPolicy: Never
+replicaCount: 1
+models:
+  source: hostPath
+  hostPath:
+    path: /opt/models
+podDisruptionBudget:
+  enabled: false

@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Typhoon ASR keyword boosting</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #eef1ec; --panel: #fafbf8; --ink: #1a2420; --muted: #66736d; --line: #d2d9d3; --line-strong: #aeb8b1;
+    --accent: #1f6b57; --accent-ink: #ffffff; --accent-soft: #dcebe4;
+    --mark: #ffe266; --mark-ink: #3b2f00; --del: #a93a2f; --del-bg: #f6e3df;
+    --wave: #6b7a74; --bad: #a93a2f; --ok: #1f6b57; --rec: #c8372d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #141917; --panel: #1b211e; --ink: #e7ece9; --muted: #93a09a; --line: #2d3733; --line-strong: #46524d;
+      --accent: #5fc7a6; --accent-ink: #06211a; --accent-soft: #1f3a32;
+      --mark: #d9b816; --mark-ink: #1a1500; --del: #ff8a7a; --del-bg: #3a1f1b;
+      --wave: #8fa39b; --bad: #ff8a7a; --ok: #5fc7a6; --rec: #ff6b5e;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.6 "IBM Plex Sans Thai", "Sukhumvit Set", "Thonburi", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif; }
+  .page { max-width: 1180px; margin: 0 auto; padding: 20px 16px 56px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin: 0 0 18px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+  .status { color: var(--muted); font-size: 14px; }
+  .status.bad { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
+  @media (min-width: 960px) {
+    .grid { grid-template-columns: 364px minmax(0, 1fr); align-items: start; }
+    .controls { position: sticky; top: 16px; }
+  }
+  .controls { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .group { padding: 14px 0; border-top: 1px solid var(--line); }
+  .group:first-child { padding-top: 0; border-top: 0; }
+  .hint { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select, textarea, input[type=text] { font: inherit; color: var(--ink); }
+  button { padding: 9px 14px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--panel); cursor: pointer; line-height: 1.3; }
+  button:hover:not(:disabled) { border-color: var(--ink); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; padding: 12px 16px; width: 100%; font-size: 16px; }
+  button.small { padding: 5px 10px; font-size: 13px; border-radius: 7px; }
+  button.rec .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--rec); margin-right: 7px; vertical-align: 0; }
+  button.rec.on .dot { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { button.rec.on .dot { animation: none; } }
+  select, textarea, input[type=text] { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--paper); }
+  textarea { min-height: 128px; resize: vertical; line-height: 1.55; }
+  textarea:disabled { opacity: .5; }
+  label.block { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .drop { border: 1.5px dashed var(--line-strong); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; margin-top: 10px; }
+  .drop.over { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+  audio { width: 100%; margin-top: 10px; }
+  .clip { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .clip b { color: var(--ink); font-weight: 500; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .tau { display: flex; justify-content: space-between; align-items: baseline; }
+  .tau output { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .banner { border-radius: 10px; padding: 10px 14px; background: var(--del-bg); color: var(--del); margin-bottom: 14px; display: none; }
+  .banner.show { display: block; }
+
+  .results > section { margin-bottom: 22px; }
+  .empty { color: var(--muted); border: 1.5px dashed var(--line-strong); border-radius: 14px; padding: 40px 20px; text-align: center; }
+  .strip { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 10px; }
+  .strip canvas { display: block; width: 100%; height: 88px; cursor: pointer; }
+  .marks { position: relative; height: 26px; margin-top: 4px; }
+  .mark { position: absolute; top: 2px; transform: translateX(-2px); font-size: 12px; line-height: 20px; padding: 0 7px; border-radius: 5px; background: var(--mark); color: var(--mark-ink); white-space: nowrap; cursor: pointer; border: 0; font-family: inherit; }
+  .mark.fire { background: var(--del-bg); color: var(--del); }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  .compare { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 4px 18px; }
+  .tr { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .tr:first-child { border-top: 0; }
+  .tr .lab { color: var(--muted); font-size: 13px; padding-top: 6px; }
+  .tr .lab b { display: block; color: var(--ink); font-weight: 500; }
+  .text { font-size: 21px; line-height: 1.75; word-break: break-word; min-height: 36px; }
+  .text.waiting { color: var(--muted); font-size: 15px; }
+  .text .ins { background: var(--mark); color: var(--mark-ink); border-radius: 4px; padding: 0 2px; }
+  .text .del { background: var(--del-bg); color: var(--del); text-decoration: line-through; border-radius: 4px; padding: 0 2px; }
+  .text .ent { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 5px; text-decoration-thickness: 2px; }
+  .verdict { font-size: 14px; color: var(--muted); padding: 8px 0 12px; }
+  .verdict .ok { color: var(--ok); font-weight: 500; }
+  .verdict .bad { color: var(--bad); font-weight: 500; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { border-top: 1px solid var(--line); padding: 7px 6px 7px 0; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; border-top: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 14px; }
+  td.play button { padding: 2px 9px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 13px; background: var(--mark); color: var(--mark-ink); }
+  .pill.fire { background: var(--del-bg); color: var(--del); }
+  .pill.miss { background: transparent; border: 1px dashed var(--line-strong); color: var(--muted); }
+  .timing { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px 16px; font-size: 14px; }
+  .timing div span { display: block; color: var(--muted); font-size: 12px; }
+  .timing div b { font-weight: 500; font-variant-numeric: tabular-nums; }
+  .live { font-size: 19px; line-height: 1.7; min-height: 34px; word-break: break-word; }
+  .live .partial { color: var(--muted); }
+  .log td.txt { word-break: break-word; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .foot { color: var(--muted); font-size: 13px; margin-top: 28px; }
+  .foot code, .hint code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>ทดสอบ keyword boosting</h1>
+    <div class="status" id="status">กำลังติดต่อเซิร์ฟเวอร์</div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <div class="grid">
+    <aside class="controls">
+      <div class="group">
+        <h2>เสียง</h2>
+        <div class="row">
+          <button id="rec" class="rec"><span class="dot"></span>อัดจากไมค์</button>
+          <button id="pick">เลือกไฟล์</button>
+          <input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac" hidden>
+        </div>
+        <div class="drop" id="drop">หรือลากไฟล์เสียงมาวางตรงนี้ ไฟล์อะไรก็ได้ที่ browser เปิดได้ จะถูกแปลงเป็น 16 kHz mono ในเครื่องก่อนส่ง</div>
+        <div id="sampleBox" hidden>
+          <label class="block" for="sample" style="margin-top:12px">คลิปตัวอย่างจาก benchmark</label>
+          <select id="sample"><option value="">เลือกคลิป</option></select>
+        </div>
+        <div class="clip" id="clip"></div>
+        <audio id="player" controls hidden></audio>
+      </div>
+
+      <div class="group">
+        <h2>คำที่อยากให้จับให้ถูก</h2>
+        <textarea id="kw" placeholder="หนึ่งคำต่อบรรทัด หรือคั่นด้วยจุลภาค เช่น&#10;ฉะเชิงเทรา&#10;Linux = ลินุกซ์ | ลีนุกซ์&#10;Silicon Valley = ซิลิคอนวัลเลย์" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <span class="hint" id="kwcount" style="margin:0">0 คำ</span>
+          <span id="kwlists" class="row" hidden>
+            <button class="small" id="lTargets">คำในคลิป</button>
+            <button class="small" id="lBias">คำในคลิป + 49 คำอื่น</button>
+            <button class="small" id="lDis">50 คำที่ไม่ได้พูด</button>
+          </span>
+          <button class="small" id="lClear">ล้าง</button>
+        </div>
+        <p class="hint">คำที่พูดอย่างหนึ่งแต่อยากให้เขียนอีกอย่าง เขียนเป็น <code>ที่อยากเขียน = เสียงที่พูด | เสียงอีกแบบ</code> เช่น <code>Linux = ลินุกซ์ | ลีนุกซ์</code> ระบบจะหาเสียงที่พูดแล้วเขียนรูปซ้ายลงไป</p>
+        <p class="hint" id="kwhint"></p>
+      </div>
+
+      <div class="group">
+        <div class="tau"><label for="tau">tau (เกณฑ์รับ spot)</label><output id="tauv">−4.0</output></div>
+        <input type="range" id="tau" min="-8" max="0" step="0.5" value="-4">
+        <p class="hint">ค่า log-prob เฉลี่ยต่อ piece ที่ spot ต้องได้ถึง ค่าต่ำลง = จับง่ายขึ้นแต่เสี่ยงจับผิดมากขึ้น ค่าเริ่มต้นตาม model card คือ −4</p>
+      </div>
+
+      <div class="group">
+        <label class="check"><input type="checkbox" id="compare" checked> ส่งอีกรอบแบบไม่มี list มาเทียบ</label>
+        <label class="block" for="model" style="margin-top:12px">โมเดล</label>
+        <select id="model"></select>
+      </div>
+
+      <div class="group">
+        <button id="run" class="primary" disabled>ถอดเสียง</button>
+        <details style="margin-top:12px"><summary>API key (ถ้าเซิร์ฟเวอร์เปิดใช้)</summary>
+          <input type="text" id="key" placeholder="Bearer key" autocomplete="off" style="margin-top:6px"></details>
+      </div>
+    </aside>
+
+    <div class="results">
+      <div class="empty" id="empty">เลือกคลิปตัวอย่าง อัดเสียง หรือวางไฟล์ แล้วกดถอดเสียง<br>หน้านี้จะส่งเสียงสองรอบ รอบที่มี list และรอบที่ไม่มี แล้วไฮไลต์ส่วนที่ต่างกัน</div>
+
+      <section id="stripSec" hidden>
+        <div class="strip">
+          <canvas id="strip"></canvas>
+          <div class="marks" id="marks"></div>
+          <div class="axis"><span>0 s</span><span id="dur"></span></div>
+        </div>
+      </section>
+
+      <section id="cmpSec" hidden>
+        <div class="compare">
+          <div class="tr" id="plainRow"><div class="lab"><b>ไม่มี list</b>ถอดตรงๆ</div><div class="text waiting" id="plain"></div></div>
+          <div class="tr"><div class="lab"><b id="blab">มี list</b><span id="kwn"></span></div><div class="text waiting" id="boosted"></div></div>
+          <div class="tr" id="refRow" hidden><div class="lab"><b>เฉลย</b>ของ benchmark</div><div class="text" id="ref"></div></div>
+        </div>
+        <div class="verdict" id="verdict"></div>
+      </section>
+
+      <section id="hitSec" hidden>
+        <h2>คำที่จับได้</h2>
+        <table><thead><tr><th>คำ</th><th class="num">เริ่ม</th><th class="num">จบ</th><th class="num">score</th><th></th></tr></thead><tbody id="hits"></tbody></table>
+      </section>
+
+      <section id="timeSec" hidden>
+        <h2>เวลาที่ใช้</h2>
+        <div class="timing" id="timing"></div>
+      </section>
+
+      <section>
+        <h2>สตรีม</h2>
+        <div class="row">
+          <button id="liveMic">สตรีมจากไมค์</button>
+          <button id="liveFile" disabled>สตรีมคลิปนี้</button>
+          <select id="speed" style="width:auto"><option value="1">เรียลไทม์</option><option value="4">เร็ว 4 เท่า</option><option value="16">เร็ว 16 เท่า</option></select>
+        </div>
+        <p class="hint">ส่งเสียงต่อเนื่องผ่าน WebSocket (ใช้ list ด้านซ้ายเหมือนกัน) ได้ partial ทุก ~0.5 s ตัดประโยคเมื่อเงียบ ≥ 0.7 s</p>
+        <div class="live" id="live"></div>
+        <div class="hint" id="livestat"></div>
+      </section>
+
+      <section id="logSec" hidden>
+        <h2>ประวัติ</h2>
+        <table class="log"><thead><tr><th>#</th><th>เสียง</th><th class="num">วินาที</th><th class="num">list</th><th class="num">server ms</th><th class="num">keywords ms</th><th>พบ</th><th>ข้อความ</th></tr></thead><tbody id="log"></tbody></table>
+      </section>
+
+      <p class="foot">API เดียวกับที่หน้านี้เรียก: <code>POST /v1/transcribe</code> ส่ง form field <code>file</code> + <code>keywords</code> (+ <code>tau</code>) หรือ <code>GET /v1/stream?keywords=…</code> สำหรับสตรีม รายละเอียดใน README</p>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const fmt = (x, d = 1) => (x == null || isNaN(x)) ? '–' : Number(x).toFixed(d);
+const state = { blob: null, pcm: null, seconds: 0, label: '', sample: null, hits: [], peaks: null, peaksW: 0, n: 0 };
+
+// ---- settings kept in the browser
+const keyEl = $('key'), kwEl = $('kw'), tauEl = $('tau'), modelEl = $('model'), cmpEl = $('compare');
+keyEl.value = localStorage.getItem('asr_key') || '';
+keyEl.addEventListener('input', () => localStorage.setItem('asr_key', keyEl.value));
+kwEl.value = localStorage.getItem('asr_kw') || '';
+tauEl.value = localStorage.getItem('asr_tau') || '-4';
+cmpEl.checked = localStorage.getItem('asr_cmp') !== '0';
+cmpEl.addEventListener('change', () => localStorage.setItem('asr_cmp', cmpEl.checked ? '1' : '0'));
+const showTau = () => { $('tauv').textContent = (Number(tauEl.value) <= 0 ? '−' : '') + Math.abs(Number(tauEl.value)).toFixed(1); localStorage.setItem('asr_tau', tauEl.value); };
+tauEl.addEventListener('input', showTau); showTau();
+
+const keywords = () => kwEl.value.split(/[,\n\r]/).map((s) => s.trim()).filter((s, i, a) => s && a.indexOf(s) === i);
+const kwText = () => keywords().join('\n');
+let modelInfo = {};
+const canBoost = () => !!(modelInfo[modelEl.value] || {}).keyword_boosting;
+function refreshKw() {
+  const ks = keywords();
+  $('kwcount').textContent = ks.length + ' คำ';
+  kwEl.disabled = !canBoost();
+  $('kwhint').textContent = canBoost() ? '' : 'โมเดลนี้ไม่มี CTC head จึงใช้ keyword boosting ไม่ได้ ต้องเป็น checkpoint แบบ hybrid (TDT + CTC)';
+  localStorage.setItem('asr_kw', kwEl.value);
+}
+kwEl.addEventListener('input', refreshKw);
+$('lClear').addEventListener('click', () => { kwEl.value = ''; refreshKw(); });
+function setList(list) { kwEl.value = list.join('\n'); refreshKw(); }
+$('lTargets').addEventListener('click', () => state.sample && setList(state.sample.lists.targets));
+$('lBias').addEventListener('click', () => state.sample && setList(state.sample.lists.bias50));
+$('lDis').addEventListener('click', () => state.sample && setList(state.sample.lists.dis50));
+
+function headers() { const h = {}; if (keyEl.value.trim()) h['Authorization'] = 'Bearer ' + keyEl.value.trim(); return h; }
+function banner(msg) { const b = $('banner'); if (!msg) { b.className = 'banner'; return; } b.textContent = msg; b.className = 'banner show'; }
+
+// ---- server
+fetch('/healthz').then((r) => r.json()).then((j) => {
+  $('status').textContent = `เซิร์ฟเวอร์พร้อม, ${j.workers} workers${j.batch > 1 ? ', batch ' + j.batch : ''}`;
+}).catch(() => { $('status').textContent = 'ติดต่อเซิร์ฟเวอร์ไม่ได้'; $('status').className = 'status bad'; });
+fetch('/v1/models').then((r) => r.json()).then((j) => {
+  modelInfo = j.info || {};
+  modelEl.innerHTML = j.models.map((m) => `<option value="${esc(m)}">${esc(m)} (${(modelInfo[m] || {}).params_m ? Math.round(modelInfo[m].params_m) + 'M, ' : ''}${(modelInfo[m] || {}).keyword_boosting ? 'มี CTC head' : 'ไม่มี CTC head'})</option>`).join('');
+  const saved = localStorage.getItem('asr_model');
+  const boostable = j.models.find((m) => (modelInfo[m] || {}).keyword_boosting);
+  modelEl.value = (saved && j.models.includes(saved)) ? saved : (boostable || j.default);
+  $('status').textContent += `, backend ${j.backend}`;
+  refreshKw();
+}).catch(() => {});
+modelEl.addEventListener('change', () => { localStorage.setItem('asr_model', modelEl.value); refreshKw(); });
+
+// ---- samples (served from --samples DIR)
+fetch('/samples/index.json').then((r) => r.ok ? r.json() : null).then((j) => {
+  if (!j || !j.samples || !j.samples.length) return;
+  const sel = $('sample');
+  for (const s of j.samples) {
+    const o = document.createElement('option');
+    o.value = s.id;
+    o.textContent = `${s.id} (${s.duration.toFixed(1)} s) ${s.entities.map((e) => e.text).join(', ')}`;
+    sel.appendChild(o);
+  }
+  $('sampleBox').hidden = false;
+  sel.addEventListener('change', async () => {
+    const s = j.samples.find((x) => x.id === sel.value);
+    if (!s) return;
+    try {
+      const r = await fetch('/samples/' + s.file);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      await setAudio(await r.blob(), s.id, s);
+    } catch (e) { banner('โหลดคลิปตัวอย่างไม่ได้: ' + e.message); }
+  });
+}).catch(() => {});
+
+// ---- audio in: a 16 kHz PCM16 wav is read sample for sample (the page then sends exactly what the CLI
+// and curl would); anything else the browser decodes straight at 16 kHz, mixed down to mono
+function parseWav16k(buf) {
+  const v = new DataView(buf), tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (buf.byteLength < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+  let p = 12, fmt = null, data = null;
+  while (p + 8 <= buf.byteLength) {
+    const id = tag(p), len = v.getUint32(p + 4, true);
+    if (id === 'fmt ') fmt = { codec: v.getUint16(p + 8, true), ch: v.getUint16(p + 10, true), rate: v.getUint32(p + 12, true), bits: v.getUint16(p + 22, true) };
+    else if (id === 'data') data = { at: p + 8, len: Math.min(len, buf.byteLength - p - 8) };
+    p += 8 + len + (len & 1);
+  }
+  if (!fmt || !data || fmt.codec !== 1 || fmt.bits !== 16 || fmt.rate !== 16000 || fmt.ch < 1) return null;
+  const n = Math.floor(data.len / 2 / fmt.ch), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let acc = 0; for (let c = 0; c < fmt.ch; c++) acc += v.getInt16(data.at + (i * fmt.ch + c) * 2, true); out[i] = acc / fmt.ch / 32768; }
+  return out;
+}
+async function decode16k(blob) {
+  const buf = await blob.arrayBuffer();
+  const direct = parseWav16k(buf);
+  if (direct) return direct;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let ac;
+  try { ac = new AC({ sampleRate: 16000 }); } catch (e) { ac = new AC(); }
+  const decoded = await ac.decodeAudioData(buf);
+  ac.close();
+  let mono;
+  if (decoded.sampleRate === 16000) {
+    mono = new Float32Array(decoded.length);
+    for (let c = 0; c < decoded.numberOfChannels; c++) { const x = decoded.getChannelData(c); for (let i = 0; i < x.length; i++) mono[i] += x[i] / decoded.numberOfChannels; }
+  } else { // a browser that will not open a 16 kHz context: resample offline
+    const oc = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+    const src = oc.createBufferSource();
+    src.buffer = decoded; src.connect(oc.destination); src.start(0);
+    mono = (await oc.startRendering()).getChannelData(0);
+  }
+  return mono;
+}
+function pcmToWav(pcm) {
+  const out = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(out);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32768))), true);
+  return new Blob([out], { type: 'audio/wav' });
+}
+function pcm16(x) { const p = new Int16Array(x.length); for (let i = 0; i < x.length; i++) p[i] = Math.max(-32768, Math.min(32767, Math.round(x[i] * 32768))); return p; }
+
+async function setAudio(blob, label, sample) {
+  banner('');
+  try {
+    const pcm = await decode16k(blob);
+    state.pcm = pcm; state.seconds = pcm.length / 16000; state.blob = pcmToWav(pcm); state.label = label; state.sample = sample || null;
+    state.hits = []; state.peaks = null;
+  } catch (e) { banner('เปิดไฟล์เสียงไม่ได้: ' + e.message); return; }
+  const p = $('player');
+  if (p.src) URL.revokeObjectURL(p.src);
+  p.src = URL.createObjectURL(state.blob); p.hidden = false;
+  $('clip').innerHTML = `<b>${esc(label)}</b> ${state.seconds.toFixed(2)} s` + (sample ? `, ${sample.split === 'real' ? 'เสียงคนจริง' : 'เสียงสังเคราะห์'}` : '');
+  $('kwlists').hidden = !sample;
+  if (sample) {
+    setList(sample.lists.targets); // the clip's own words; the buttons under the box swap in the benchmark's other lists
+    $('sample').value = sample.id;
+  } else { $('sample').value = ''; }
+  $('empty').hidden = true; $('stripSec').hidden = false; $('cmpSec').hidden = true; $('hitSec').hidden = true; $('timeSec').hidden = true;
+  $('run').disabled = false; $('liveFile').disabled = false;
+  $('dur').textContent = state.seconds.toFixed(2) + ' s';
+  drawStrip();
+  if (autoRun) { autoRun = false; run(); }
+}
+let autoRun = false;
+
+$('pick').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', () => { const f = $('file').files[0]; if (f) setAudio(f, f.name); $('file').value = ''; });
+const drop = $('drop');
+for (const ev of ['dragenter', 'dragover']) document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); });
+for (const ev of ['dragleave', 'drop']) document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || e.target === document.documentElement) drop.classList.remove('over'); });
+document.addEventListener('drop', (e) => { const f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) setAudio(f, f.name); });
+
+// ---- microphone: record, then transcribe on stop
+let rec = null, chunks = [];
+$('rec').addEventListener('click', async () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunks = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      $('rec').classList.remove('on'); $('rec').lastChild.textContent = 'อัดจากไมค์';
+      autoRun = true;
+      setAudio(new Blob(chunks, { type: rec.mimeType }), 'ไมค์ ' + new Date().toLocaleTimeString('th-TH'));
+    };
+    rec.start();
+    $('rec').classList.add('on'); $('rec').lastChild.textContent = 'หยุดและถอดเสียง';
+  } catch (e) { banner('เปิดไมค์ไม่ได้: ' + e.message + (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1' ? ' (ไมค์ใช้ได้เฉพาะ https หรือ localhost)' : '')); }
+});
+
+// ---- the waveform strip with the spots marked
+function peaks(W) {
+  if (state.peaks && state.peaksW === W) return state.peaks;
+  const pcm = state.pcm, per = pcm.length / W, lo = new Float32Array(W), hi = new Float32Array(W);
+  let peak = 1e-4;
+  for (let x = 0; x < W; x++) {
+    let a = 1, b = -1;
+    for (let i = Math.floor(x * per), e = Math.min(pcm.length, Math.floor((x + 1) * per)); i < e; i++) { const v = pcm[i]; if (v < a) a = v; if (v > b) b = v; }
+    if (b < a) { a = 0; b = 0; }
+    lo[x] = a; hi[x] = b; peak = Math.max(peak, -a, b);
+  }
+  for (let x = 0; x < W; x++) { lo[x] /= peak; hi[x] /= peak; } // quiet clips fill the strip too
+  state.peaks = { lo, hi }; state.peaksW = W;
+  return state.peaks;
+}
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function drawStrip() {
+  const c = $('strip'); if (!state.pcm || !c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = 88;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const sx = W / state.seconds;
+  for (const h of state.hits) { g.fillStyle = h.fire ? cssVar('--del-bg') : cssVar('--mark'); g.fillRect(h.start_s * sx, 0, Math.max(2, (h.end_s - h.start_s) * sx), H); }
+  const { lo, hi } = peaks(W);
+  g.fillStyle = cssVar('--wave');
+  for (let x = 0; x < W; x++) { const y0 = H / 2 - hi[x] * H * 0.46, y1 = H / 2 - lo[x] * H * 0.46; g.fillRect(x, y0, 1, Math.max(1, y1 - y0)); }
+  const p = $('player');
+  if (!p.paused && p.currentTime > 0) { g.fillStyle = cssVar('--accent'); g.fillRect(p.currentTime * sx - 1, 0, 2, H); }
+  const m = $('marks'); m.innerHTML = '';
+  for (const h of state.hits) {
+    const b = document.createElement('button'); b.className = 'mark' + (h.fire ? ' fire' : ''); b.style.left = (h.start_s * 100 / state.seconds) + '%';
+    b.textContent = h.text; b.title = `${h.start_s.toFixed(2)}–${h.end_s.toFixed(2)} s, score ${h.score.toFixed(2)}` + (h.spoken ? `, ได้ยินว่า ${h.spoken}` : '');
+    b.addEventListener('click', () => playSpan(h.start_s, h.end_s)); m.appendChild(b);
+  }
+}
+window.addEventListener('resize', drawStrip);
+$('strip').addEventListener('click', (e) => { const p = $('player'); if (!state.pcm) return; p.currentTime = (e.offsetX / $('strip').clientWidth) * state.seconds; p.play(); });
+(function tick() { const p = $('player'); if (!p.paused && state.pcm) drawStrip(); requestAnimationFrame(tick); })();
+$('player').addEventListener('pause', drawStrip); $('player').addEventListener('ended', drawStrip);
+let spanRaf = 0;
+function playSpan(s, e) {
+  const p = $('player'); cancelAnimationFrame(spanRaf);
+  p.currentTime = Math.max(0, s - 0.25); p.play();
+  const end = Math.min(state.seconds, e + 0.25);
+  const watch = () => { if (p.paused) return; if (p.currentTime >= end) { p.pause(); return; } spanRaf = requestAnimationFrame(watch); };
+  spanRaf = requestAnimationFrame(watch);
+}
+
+// ---- diff of two transcripts on grapheme clusters (Myers), for the highlights
+const segmenter = (window.Intl && Intl.Segmenter) ? new Intl.Segmenter('th', { granularity: 'grapheme' }) : null;
+const graphemes = (s) => segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : Array.from(s);
+function diff(a, b) {
+  const N = a.length, M = b.length, MAX = N + M, off = MAX + 1;
+  if (!MAX) return [];
+  const V = new Int32Array(2 * MAX + 3), trace = [];
+  let found = false;
+  for (let d = 0; d <= MAX && !found; d++) {
+    if (d > 800) return null; // transcripts too different to be worth marking
+    trace.push(V.slice());
+    for (let k = -d; k <= d; k += 2) {
+      let x = (k === -d || (k !== d && V[off + k - 1] < V[off + k + 1])) ? V[off + k + 1] : V[off + k - 1] + 1;
+      let y = x - k;
+      while (x < N && y < M && a[x] === b[y]) { x++; y++; }
+      V[off + k] = x;
+      if (x >= N && y >= M) { found = true; break; }
+    }
+  }
+  const ops = []; let x = N, y = M;
+  for (let d = trace.length - 1; d >= 0; d--) {
+    const v = trace[d], k = x - y;
+    const prevK = (k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])) ? k + 1 : k - 1;
+    const prevX = v[off + prevK], prevY = prevX - prevK;
+    while (x > prevX && y > prevY) { ops.push([0, a[x - 1]]); x--; y--; }
+    if (d > 0) { if (x === prevX) { ops.push([1, b[y - 1]]); y--; } else { ops.push([-1, a[x - 1]]); x--; } }
+  }
+  ops.reverse();
+  const out = [];
+  for (const [t, c] of ops) { if (out.length && out[out.length - 1][0] === t) out[out.length - 1][1] += c; else out.push([t, c]); }
+  // a run of one or two unchanged graphemes between two changes is shown as changed too, so a
+  // respelled word reads as one block instead of scattered letters
+  for (let i = 1; i + 1 < out.length; i++) {
+    if (out[i][0] === 0 && graphemes(out[i][1]).length <= 2) { out.splice(i, 1, [-1, out[i][1]], [1, out[i][1]]); }
+  }
+  const merged = [];
+  for (const [t, c] of out) {
+    const last = merged[merged.length - 1], prev = merged[merged.length - 2];
+    if (last && last[0] === t) last[1] += c;
+    else if (t === -1 && last && last[0] === 1 && prev && prev[0] === -1) { prev[1] += c; }
+    else if (t === 1 && last && last[0] === -1 && prev && prev[0] === 1) { prev[1] += c; }
+    else merged.push([t, c]);
+  }
+  return merged;
+}
+function renderDiff(plain, boosted) {
+  const ops = diff(graphemes(plain), graphemes(boosted));
+  if (!ops) return { plain: esc(plain), boosted: esc(boosted), changed: plain !== boosted };
+  let p = '', b = '';
+  for (const [t, s] of ops) {
+    if (t === 0) { p += esc(s); b += esc(s); }
+    else if (t < 0) p += `<span class="del">${esc(s)}</span>`;
+    else b += `<span class="ins">${esc(s)}</span>`;
+  }
+  return { plain: p, boosted: b, changed: ops.some((o) => o[0] !== 0) };
+}
+function markEntities(text, ents) {
+  // underline each listed entity where it occurs in the reference
+  let out = '', i = 0;
+  const spans = [];
+  for (const e of ents) { let j = text.indexOf(e); while (j >= 0) { spans.push([j, j + e.length]); j = text.indexOf(e, j + e.length); } }
+  spans.sort((a, b) => a[0] - b[0]);
+  for (const [s, e] of spans) { if (s < i) continue; out += esc(text.slice(i, s)) + `<span class="ent">${esc(text.slice(s, e))}</span>`; i = e; }
+  return out + esc(text.slice(i));
+}
+
+// ---- one transcription (the boosted request, and the plain one beside it)
+async function post(fd) {
+  const t0 = performance.now();
+  const r = await fetch('/v1/transcribe', { method: 'POST', headers: headers(), body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  j.rt_ms = performance.now() - t0;
+  return j;
+}
+async function run() {
+  if (!state.blob) return;
+  banner('');
+  const ks = canBoost() ? keywords() : [];
+  const boosted = ks.length > 0;
+  const withPlain = cmpEl.checked && boosted;
+  $('cmpSec').hidden = false; $('hitSec').hidden = true; $('timeSec').hidden = true;
+  $('plainRow').hidden = !withPlain;
+  $('blab').textContent = boosted ? 'มี list' : 'ไม่มี list';
+  $('plain').className = 'text waiting'; $('plain').textContent = 'กำลังถอดเสียง';
+  $('boosted').className = 'text waiting'; $('boosted').textContent = 'กำลังถอดเสียง';
+  $('kwn').textContent = boosted ? `${ks.length} คำ, tau ${tauEl.value}` : (canBoost() ? 'ช่องคำว่าง' : 'โมเดลนี้ไม่รองรับ');
+  $('verdict').textContent = '';
+  $('run').disabled = true;
+  try {
+    const mk = (withKw) => {
+      const fd = new FormData();
+      fd.append('file', state.blob, 'audio.wav'); fd.append('model', modelEl.value);
+      if (withKw) { fd.append('keywords', kwText()); fd.append('tau', tauEl.value); }
+      return fd;
+    };
+    const [b, p] = await Promise.all([post(mk(boosted)), withPlain ? post(mk(false)) : Promise.resolve(null)]);
+    show(b, p, ks);
+  } catch (e) {
+    banner('ถอดเสียงไม่สำเร็จ: ' + e.message);
+    $('plain').textContent = ''; $('boosted').textContent = '';
+  }
+  $('run').disabled = false;
+}
+$('run').addEventListener('click', run);
+
+function show(b, p, ks) {
+  const ents = state.sample ? state.sample.entities.map((e) => e.text) : null;
+  const hits = (b.keywords || []).map((h) => ({ ...h, fire: ents ? !ents.includes(h.text) : false }));
+  state.hits = hits; drawStrip();
+  $('boosted').className = 'text'; $('plain').className = 'text';
+  let verdict = [];
+  if (p) {
+    const d = renderDiff(p.text, b.text);
+    $('plain').innerHTML = d.plain || '<span class="waiting">(ว่าง)</span>';
+    $('boosted').innerHTML = d.boosted || '<span class="waiting">(ว่าง)</span>';
+    verdict.push(d.changed ? 'list เปลี่ยนข้อความตรงที่ไฮไลต์' : 'ข้อความเหมือนกันทั้งสองรอบ' + (hits.length ? ' (คำที่พบถูกอยู่แล้ว)' : ''));
+  } else {
+    $('plain').textContent = '';
+    $('boosted').innerHTML = esc(b.text) || '<span class="waiting">(ว่าง)</span>';
+  }
+  if (state.sample) {
+    $('refRow').hidden = false;
+    $('ref').innerHTML = markEntities(state.sample.text, ents);
+    const got = ents.filter((e) => b.text.includes(e)), missed = ents.filter((e) => !b.text.includes(e));
+    const fires = hits.filter((h) => h.fire);
+    verdict.push(`คำในคลิป ${got.length}/${ents.length} ถูก` + (missed.length ? ` <span class="bad">พลาด: ${esc(missed.join(', '))}</span>` : ' <span class="ok">ครบ</span>'));
+    if (ks.length) verdict.push(fires.length ? `<span class="bad">จับคำที่ไม่ได้พูด ${fires.length} คำ: ${esc(fires.map((h) => h.text).join(', '))}</span>` : '<span class="ok">ไม่จับคำที่ไม่ได้พูด</span>');
+  } else { $('refRow').hidden = true; }
+  $('verdict').innerHTML = verdict.join(' <span style="opacity:.4">|</span> ');
+  // hits
+  if (b.keywords) {
+    $('hitSec').hidden = false;
+    $('hits').innerHTML = hits.length ? hits.map((h) => `<tr><td><span class="pill${h.fire ? ' fire' : ''}">${esc(h.text)}</span>${h.spoken ? ` <span class="hint" style="display:inline">ได้ยินว่า ${esc(h.spoken)}</span>` : ''}${h.fire ? ' <span class="hint" style="display:inline">ไม่ได้อยู่ในคลิปนี้</span>' : ''}</td><td class="num">${h.start_s.toFixed(2)}</td><td class="num">${h.end_s.toFixed(2)}</td><td class="num">${h.score.toFixed(2)}</td><td class="play"><button class="small" data-s="${h.start_s}" data-e="${h.end_s}">ฟัง</button></td></tr>`).join('')
+      : `<tr><td colspan="5" class="hint" style="display:table-cell">ไม่พบคำใน list (${ks.length} คำ) ในคลิปนี้ ลองลด tau ถ้าคิดว่ามีคำนั้นอยู่</td></tr>`;
+    $('hits').querySelectorAll('button').forEach((x) => x.addEventListener('click', () => playSpan(+x.dataset.s, +x.dataset.e)));
+  }
+  // timing
+  const tm = b.timing_ms || {}, tp = p ? p.timing_ms : null;
+  const cell = (lab, v, sub) => `<div><span>${lab}</span><b>${v}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
+  $('timeSec').hidden = false;
+  $('timing').innerHTML = [
+    cell('เสียง', fmt(b.audio_seconds, 2) + ' s'),
+    cell('round-trip', fmt(b.rt_ms, 0) + ' ms', p ? 'ทั้งสองรอบพร้อมกัน' : ''),
+    cell('server รวม', fmt(tm.total, 1) + ' ms', tp ? 'ไม่มี list ' + fmt(tp.total, 1) : ''),
+    cell('features', fmt(tm.features, 1) + ' ms'),
+    cell('encoder', fmt(tm.encoder, 1) + ' ms'),
+    cell('decoder', fmt(tm.decoder, 1) + ' ms'),
+    cell('keywords', fmt(tm.keywords, 2) + ' ms', b.keywords ? `${ks.length} คำ` : 'ไม่มี list'),
+    cell('คิว', fmt(tm.queue, 1) + ' ms'),
+  ].join('');
+  // log
+  $('logSec').hidden = false;
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${++state.n}</td><td>${esc(state.label)}</td><td class="num">${fmt(b.audio_seconds, 1)}</td><td class="num">${b.keywords ? ks.length : '–'}</td><td class="num">${fmt(tm.total, 1)}</td><td class="num">${b.keywords ? fmt(tm.keywords, 2) : '–'}</td><td>${hits.map((h) => `<span class="pill${h.fire ? ' fire' : ''}">${esc(h.text)}</span>`).join(' ')}</td><td class="txt">${esc(b.text)}</td>`;
+  $('log').prepend(tr);
+}
+
+// ---- streaming over WebSocket: the microphone, or the loaded clip paced like a microphone
+let live = null;
+function openStream() {
+  const key = keyEl.value.trim(), ks = canBoost() ? keywords() : [];
+  const q = new URLSearchParams({ model: modelEl.value });
+  if (key) q.set('key', key);
+  if (ks.length) { q.set('keywords', ks.join('\n')); q.set('tau', tauEl.value); }
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1/stream?${q}`);
+  ws.binaryType = 'arraybuffer';
+  const liveEl = $('live'); liveEl.innerHTML = '<span class="finals"></span> <span class="partial"></span>';
+  const finals = liveEl.querySelector('.finals'), partial = liveEl.querySelector('.partial');
+  const st = { segs: 0, lats: [], hits: [] };
+  ws.onmessage = (m) => {
+    const j = JSON.parse(m.data);
+    if (j.type === 'ready') $('livestat').textContent = 'เชื่อมต่อแล้ว' + (j.keywords ? `, list ${j.keywords} คำ` : ', ไม่มี list');
+    else if (j.type === 'partial') { partial.textContent = j.text; st.lats.push(j.decode_ms); }
+    else if (j.type === 'final') {
+      st.segs = j.segment + 1; st.lats.push(j.decode_ms); partial.textContent = '';
+      const hits = (j.keywords || []);
+      let t = esc(j.text || '');
+      for (const h of hits) t = t.split(esc(h.text)).join(`<span class="ins">${esc(h.text)}</span>`);
+      finals.innerHTML += t + ' ';
+      for (const h of hits) st.hits.push(h);
+      if (live && live.file) { state.hits = hits.length ? state.hits.concat(hits.map((h) => ({ ...h, fire: false }))) : state.hits; drawStrip(); }
+      $('livestat').textContent = `segment ${st.segs} จบ (${(j.end_s - j.start_s).toFixed(1)} s, decode ${j.decode_ms.toFixed(0)} ms)` + (hits.length ? ', พบ ' + hits.map((h) => `${h.text}${h.spoken ? ' (' + h.spoken + ')' : ''} ที่ ${h.start_s.toFixed(1)} s`).join(', ') : '');
+    }
+    else if (j.type === 'error') $('livestat').textContent = 'error: ' + j.error;
+    else if (j.type === 'done') $('livestat').textContent = `จบ, ${j.segments} segments, ${j.audio_s.toFixed(1)} s` + (st.lats.length ? `, decode เฉลี่ย ${(st.lats.reduce((a, b) => a + b, 0) / st.lats.length).toFixed(0)} ms` : '') + (st.hits.length ? `, พบ ${st.hits.length} คำ` : '');
+  };
+  ws.onerror = () => { $('livestat').textContent = 'WebSocket ต่อไม่ได้ (key? list?)'; };
+  ws.onclose = () => { stopLive(true); };
+  return ws;
+}
+async function startMic() {
+  const ws = openStream();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  let ctx;
+  try { ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 }); } catch (e) { ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+  const rate = ctx.sampleRate, src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
+  let sent = 0;
+  proc.onaudioprocess = (e) => {
+    if (ws.readyState !== 1) return;
+    let x = e.inputBuffer.getChannelData(0);
+    if (rate !== 16000) { // Safari gives 44.1/48 kHz: linear interpolation down to 16 kHz
+      const n = Math.floor(x.length * 16000 / rate), y = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const q = i * rate / 16000, j = Math.floor(q), f = q - j; y[i] = x[j] * (1 - f) + (x[Math.min(j + 1, x.length - 1)] || 0) * f; }
+      x = y;
+    }
+    ws.send(pcm16(x).buffer); sent += x.length;
+    $('livestat').textContent = `กำลังฟัง, ส่งแล้ว ${(sent / 16000).toFixed(1)} s`;
+  };
+  src.connect(proc); proc.connect(ctx.destination);
+  live = { ws, stop: () => { try { proc.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close(); } catch (e) {} } };
+  $('liveMic').textContent = 'หยุดสตรีม'; $('liveFile').disabled = true;
+  $('livestat').textContent = 'กำลังฟัง, พูดได้เลย';
+}
+function startFile() {
+  const ws = openStream(), speed = Number($('speed').value), pcm = state.pcm, chunk = 1600 * speed;
+  state.hits = []; drawStrip();
+  let pos = 0;
+  const timer = setInterval(() => {
+    if (ws.readyState !== 1) return;
+    const end = Math.min(pos + chunk, pcm.length);
+    ws.send(pcm16(pcm.subarray(pos, end)).buffer); pos = end;
+    if (pos >= pcm.length) { clearInterval(timer); ws.send(JSON.stringify({ type: 'end' })); }
+  }, 100);
+  live = { ws, file: true, stop: () => clearInterval(timer) };
+  $('liveFile').textContent = 'หยุดสตรีม'; $('liveMic').disabled = true;
+  $('livestat').textContent = `กำลังส่งคลิป ${state.seconds.toFixed(1)} s ${speed > 1 ? 'เร็ว ' + speed + ' เท่า' : 'แบบเรียลไทม์'}`;
+}
+function stopLive(closed) {
+  if (!live) return;
+  const l = live; live = null;
+  l.stop();
+  if (!closed && l.ws.readyState === 1) l.ws.send(JSON.stringify({ type: 'end' }));
+  $('liveMic').textContent = 'สตรีมจากไมค์'; $('liveFile').textContent = 'สตรีมคลิปนี้';
+  $('liveMic').disabled = false; $('liveFile').disabled = !state.pcm;
+}
+$('liveMic').addEventListener('click', () => { if (live) stopLive(); else startMic().catch((e) => { $('livestat').textContent = 'เริ่มไม่ได้: ' + e.message; stopLive(true); }); });
+$('liveFile').addEventListener('click', () => { if (live) stopLive(); else startFile(); });
+</script>
+</body>
+</html>

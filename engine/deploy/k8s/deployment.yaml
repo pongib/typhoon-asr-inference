@@ -1,0 +1,69 @@
+# typhoon-asr-edge-server on Kubernetes: a Secret with the API key, a Deployment and a Service.
+# Change the image reference to wherever you pushed the image (engine/deploy/Dockerfile); with the
+# models baked into the image no volume is needed.
+#
+# Sizing: one worker per vCPU of the pod. A loaded 115M model takes about 0.9 GB of memory; add
+# room for the activations of the requests in flight.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: typhoon-asr
+type: Opaque
+stringData:
+  api-key: change-me            # the master key: Bearer for the API, and what /v1/session mints tokens with
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: typhoon-asr
+  labels: { app: typhoon-asr }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: typhoon-asr }
+  template:
+    metadata:
+      labels: { app: typhoon-asr }
+    spec:
+      # The AMX path needs Sapphire Rapids or later. Label the nodes that have it and select them,
+      # e.g. `kubectl label nodes <node> cpu-feature=amx`; without AMX the server still runs, on
+      # its f32 path.
+      # nodeSelector:
+      #   cpu-feature: amx
+      #
+      # --drain-delay below + the longest request you expect
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: server
+          image: REGISTRY/typhoon-asr-edge-server:latest
+          args:
+            - --workers=4               # = the CPUs requested below
+            - --drain-delay=20          # keep serving this long after SIGTERM, see docs/deployment.md
+          env:
+            - name: TYPHOON_API_KEY
+              valueFrom: { secretKeyRef: { name: typhoon-asr, key: api-key } }
+          ports: [{ containerPort: 8080, name: http }]
+          resources:
+            requests: { cpu: "4", memory: "2Gi" }
+            limits: { cpu: "4", memory: "4Gi" }
+          # /healthz turns 503 as soon as the pod is asked to stop, so the Service drops it while
+          # it finishes its requests; /livez stays 200 until the process exits
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: typhoon-asr
+spec:
+  selector: { app: typhoon-asr }
+  ports: [{ port: 80, targetPort: http }]
+# WebSocket streaming (/v1/stream) needs an ingress that passes the upgrade and whose read timeout
+# is longer than the server's own idle time for a session (--stream-idle-timeout, 60 s by default;
+# nginx ingress: proxy-read-timeout 120).

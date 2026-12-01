@@ -1,0 +1,362 @@
+# Performance
+
+Two kinds of tables. [By machine and model](#by-machine-and-model) is one session per machine on
+2026-11-26 with the code of this repository: three machines, three checkpoints, the command line
+and the server. The sections after it are the detailed measurements made on one machine type
+while the engine was being developed (October and November 2026), mostly for
+[`typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) (115M parameters,
+RNN-T); the 33M edge checkpoints have [a section of their own](#the-33m-edge-checkpoints). The
+baseline everywhere is the reference stack on the same machine: NeMo 2.4.0 with PyTorch 2.8.0 on
+its CPU.
+
+## Setup
+
+**Machine** of the detailed sections: one GCP `c3-standard-8`, Intel Xeon Platinum 8481C (Sapphire
+Rapids), 4 physical cores / 8 vCPUs, 2 MB of L2 per core, AMX. Nothing else running. The engine was
+built on the machine (`target-cpu=native`) and ran its AMX bf16 path.
+
+**Data.** Three public test sets ([`baseline/prepare_data.py`](../baseline/prepare_data.py) fetches
+them):
+
+| set | utterances | mean length | what it is |
+|---|---|---|---|
+| gs2_bench | 1,000 | 3.7 s | the gigaspeech2-typhoon accuracy set of the Typhoon ASR report |
+| TVSpeech | 570 | 23.7 s | long-form video speech, the report's robustness set |
+| thai-contextasr-bench | 2,062 | 9.9 s | the benchmark's `none` condition, i.e. plain transcription |
+
+**CER** is the micro character error rate after NFC, unifying the two spellings of SARA AM,
+lower-casing and removing whitespace and punctuation (`cer_norm` of
+[`baseline/asr_metrics.py`](../baseline/asr_metrics.py)); the same code scores both engines.
+
+**Latency** is one request at a time over the whole set (batch 1), timed inside the engine from
+samples to text. **Throughput** is the HTTP server with single-threaded workers and
+[`engine/tools/loadtest.py`](../engine/tools/loadtest.py) on the same machine: *closed loop* = N
+clients each sending the next request as soon as the previous one is answered, *open loop* =
+Poisson arrivals at a fixed rate.
+
+## By machine and model
+
+Measured on 2026-11-26 with the code of this repository, each machine in one session with nothing
+else on it: [`baseline/bench_table.sh`](../baseline/bench_table.sh) for the command line (every
+utterance of a set, one request at a time) and
+[`baseline/bench_table_server.sh`](../baseline/bench_table_server.sh) for the server (clients on
+the same machine).
+
+| machine | CPU | how the engine was built and ran |
+|---|---|---|
+| GCP `c3-standard-8` | Intel Xeon Platinum 8481C (Sapphire Rapids), 4 cores / 8 vCPUs | built on the machine (`target-cpu=native`); AMX bf16 path |
+| GCP `n4-highcpu-16`, a GKE node | Intel Xeon Platinum 8581C (Emerald Rapids), 8 cores / 16 vCPUs | the server's container image (`target-cpu=sapphirerapids`), in a pod that had the node to itself; AMX bf16 path |
+| MacBook Pro | Apple M2 Pro, 6 performance + 4 efficiency cores, macOS 27.2 | built with no flags; f32 through Accelerate and NEON |
+
+**GCP `c3-standard-8`** — mean ms per gs2_bench utterance (p99)
+
+| model | 1 thread | 2 threads | 4 threads | 8 threads | TVSpeech | contextasr |
+|---|---:|---:|---:|---:|---:|---:|
+| `typhoon-asr-realtime` | 33.6 (66) | 23.2 (43) | 13.6 (26) | 12.9 (25) | 80.1 | 32.6 |
+| `typhoon-asr-edge` | 15.8 (34) | 10.6 (21) | 6.9 (14) | 6.5 (13) | 40.4 | 16.3 |
+| `typhoon-asr-edge-streaming` | 15.3 (32) | 11.5 (23) | 7.0 (13) | 6.7 (13) | 39.6 | 16.4 |
+
+**GCP `n4-highcpu-16` (a GKE node)** — mean ms per gs2_bench utterance (p99)
+
+| model | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | TVSpeech | contextasr |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `typhoon-asr-realtime` | 35.1 (71) | 21.9 (45) | 12.5 (26) | 9.0 (18) | 9.8 (30) | 61.3 | 23.2 |
+| `typhoon-asr-edge` | 15.2 (32) | 10.8 (23) | 6.6 (14) | 5.1 (10) | 5.8 (17) | 33.2 | 12.9 |
+| `typhoon-asr-edge-streaming` | 15.7 (34) | 11.0 (24) | 6.9 (14) | 5.3 (10) | 5.8 (14) | 33.0 | 13.0 |
+
+**MacBook Pro, M2 Pro** — mean ms per gs2_bench utterance (p99)
+
+| model | 1 thread | 2 threads | 4 threads | TVSpeech | contextasr |
+|---|---:|---:|---:|---:|---:|
+| `typhoon-asr-realtime` | 27.3 (53) | 25.8 (47) | 25.6 (46) | 123.4 | 57.4 |
+| `typhoon-asr-edge` | 13.1 (25) | 12.0 (22) | 11.3 (21) | 63.6 | 27.0 |
+| `typhoon-asr-edge-streaming` | 13.4 (24) | 12.0 (23) | 11.6 (21) | 62.5 | 28.0 |
+
+**CER (%) by machine** — gs2_bench / TVSpeech / thai-contextasr-bench
+
+| model | c3-standard-8 (AMX) | n4-highcpu-16 (AMX) | M2 Pro (f32) |
+|---|---|---|---|
+| `typhoon-asr-realtime` | 5.49 / 8.34 / 10.36 | 5.49 / 8.34 / 10.36 | 5.47 / 8.37 / 10.35 |
+| `typhoon-asr-edge` | 6.29 / 8.08 / 9.36 | 6.29 / 8.08 / 9.36 | 6.27 / 8.07 / 9.35 |
+| `typhoon-asr-edge-streaming` | 7.15 / 9.54 / 9.83 | 7.15 / 9.54 / 9.83 | 7.14 / 9.52 / 9.82 |
+
+**Live streams** — audio seconds decoded per second of wall time, one thread per stream
+
+| machine | streams at once | look-ahead 0.96 s | look-ahead 0.48 s | 0.96 s, 23.7 s utterances |
+|---|---:|---:|---:|---:|
+| c3-standard-8 | 16 | 651 | 520 | 441 |
+| n4-highcpu-16 | 32 | 1,438 | 1,197 | 938 |
+| MacBook Pro M2 Pro | 8 | 542 | 370 | 476 |
+
+**Server** — closed loop over gs2_bench: requests per minute, and the mean latency of a request (p99)
+
+| machine | model | workers | batch | clients | requests per minute | mean ms (p99) |
+|---|---|---:|---:|---:|---:|---:|
+| c3-standard-8 | `typhoon-asr-realtime` | 8 | 1 | 8 | 7,389 | 64 (132) |
+| c3-standard-8 | `typhoon-asr-realtime` | 8 | 1 | 16 | 7,525 | 126 (199) |
+| c3-standard-8 | `typhoon-asr-realtime` | 8 | 1 | 64 | 7,524 | 505 (587) |
+| c3-standard-8 | `typhoon-asr-realtime` | 4 | 8 | 64 | 10,106 | 374 (467) |
+| c3-standard-8 | `typhoon-asr-edge` | 8 | 1 | 8 | 17,019 | 28 (57) |
+| c3-standard-8 | `typhoon-asr-edge` | 8 | 1 | 16 | 17,569 | 54 (88) |
+| c3-standard-8 | `typhoon-asr-edge` | 8 | 1 | 64 | 17,595 | 216 (252) |
+| c3-standard-8 | `typhoon-asr-edge` | 4 | 8 | 64 | 18,671 | 203 (258) |
+| MacBook Pro M2 Pro | `typhoon-asr-realtime` | 4 | 1 | 4 | 5,650 | 42 (100) |
+| MacBook Pro M2 Pro | `typhoon-asr-realtime` | 4 | 1 | 8 | 5,666 | 83 (182) |
+| MacBook Pro M2 Pro | `typhoon-asr-edge` | 4 | 1 | 4 | 11,572 | 20 (42) |
+| MacBook Pro M2 Pro | `typhoon-asr-edge` | 4 | 1 | 8 | 12,123 | 39 (83) |
+| three 4-vCPU pods on one n4-highcpu-16 | `typhoon-asr-realtime` | 4 each | 1 | 12 | 11,996 | 55 (118) |
+| three 4-vCPU pods on one n4-highcpu-16 | `typhoon-asr-realtime` | 4 each | 1 | 24 | 13,130 | 99 (201) |
+| three 4-vCPU pods on one n4-highcpu-16 | `typhoon-asr-edge` | 4 each | 1 | 12 | 29,938 | 23 (53) |
+| three 4-vCPU pods on one n4-highcpu-16 | `typhoon-asr-edge` | 4 each | 1 | 24 | 33,075 | 41 (77) |
+
+**NeMo on the c3-standard-8, same session** — mean ms per utterance over the first 300 of gs2_bench
+
+| model | threads | NeMo | this engine | × |
+|---|---:|---:|---:|---:|
+| `typhoon-asr-realtime` | 1 | 228.4 | 34.1 | 6.7 |
+| `typhoon-asr-realtime` | 8 | 102.2 | 13.1 | 7.8 |
+| `typhoon-asr-edge` | 1 | 113.1 | 16.7 | 6.8 |
+| `typhoon-asr-edge` | 8 | 56.7 | 6.6 | 8.6 |
+
+Peak resident memory of the server under these loads on the `c3-standard-8`: 1.19 GB with the 115M model,
+0.37 to 0.42 GB with the 33M.
+
+Reading the tables:
+
+- The two AMX machines differ in more than their generation: the Sapphire Rapids VM has four
+  2.7 GHz cores, the Emerald Rapids node eight 2.1 GHz cores and a container between the engine
+  and them. One thread is a little faster on the first; the second wins once its extra cores are
+  used. Threads beyond the physical cores gain little or lose (12.9 ms at eight threads against
+  13.6 ms at four on the four cores; 9.8 ms at sixteen against 9.0 ms at eight on the eight): the
+  hyper-threads of a core share its one AMX unit.
+- On gs2_bench the f32 path of the Mac reproduces NeMo's CER exactly (5.47 for the 115M model;
+  6.63 for the greedy decode of `typhoon-asr-edge`, where the table has its default, patch
+  decoding). The AMX path rounds to bf16, and both paths stay within 0.02 of NeMo on every set
+  NeMo was run on.
+- `typhoon-asr-edge-streaming` is listed here as a one-shot decode in its default attention
+  context with patch decoding, which is what `/v1/transcribe` gives; its CER as a live stream is
+  in [the section on the edge checkpoints](#the-33m-edge-checkpoints).
+- The Kubernetes rows are the Helm chart's defaults behind an internal load balancer, with the
+  clients on another machine of the same network: three 4-vCPU pods that the scheduler had put on
+  one node, where they share its L3 and its memory bandwidth
+  ([deployment.md](deployment.md#sizing) has what packing costs).
+- NeMo's latency is measured over the first 300 utterances, so the last table gives the engine's
+  time over the same 300.
+
+## Accuracy
+
+The detailed tables from here on were made on `c3-standard-8` machines while the engine was being
+developed.
+
+| set | NeMo | this engine | transcripts identical to NeMo's |
+|---|---|---|---|
+| gs2_bench | 5.47 | 5.49 | 98.5 % |
+| TVSpeech | 8.35 | 8.34 | 91.6 % |
+| thai-contextasr-bench | 10.34 | 10.36 | 95.0 % |
+
+`verify` matches NeMo's intermediate tensors and decoded tokens on both the AMX and the f32 path.
+The transcripts that differ on the AMX path are greedy decisions between two nearly equal tokens
+that bf16 rounding tips the other way; they move CER by at most 0.02 in either direction. On the
+f32 path of a MacBook 99.0 % of the gs2_bench transcripts are NeMo's and the CER is 5.47.
+
+## One request at a time
+
+gs2_bench, mean milliseconds per utterance (p99 in brackets):
+
+| threads | NeMo | this engine | speed-up |
+|---|---|---|---|
+| 1 | 232.5 (396) | **33.6** (66) | 6.9× |
+| 2 | – | 22.9 (43) | |
+| 4 | 93.6 (147) | 13.4 (26) | 7.0× |
+| 8 | 101.6 (158) | **13.0** (25) | 7.8× |
+
+The engine's rows are over all 1,000 utterances, NeMo's over the first 300. Four physical cores
+are where it stops scaling: the hyper-threads share the one AMX unit of their core.
+
+Long form (TVSpeech, 23.7 s per utterance): 233 ms at one thread and **81 ms** at eight, against
+410 ms for NeMo at eight threads.
+
+Without AMX — the portable f32 path, which is what an x86-64 CPU older than Sapphire Rapids or an
+AMD CPU gets — the same utterances take about 86 ms at four threads.
+
+## Server
+
+The server on the eight vCPUs, closed loop. Requests per minute:
+
+| clients | 8 workers | 8 workers, `--batch 8` | 4 workers, `--batch 8` |
+|---|---:|---:|---:|
+| 8 | 7,361 | 7,374 | 7,182 |
+| 16 | 7,520 | 7,512 | 8,734 |
+| 32 | 7,531 | 8,794 | 9,894 |
+| 64 | 7,524 | 9,430 | **10,148** |
+
+Mean latency of a request in the same runs, in milliseconds (p99):
+
+| clients | 8 workers | 8 workers, `--batch 8` | 4 workers, `--batch 8` |
+|---|---:|---:|---:|
+| 8 | 64 (134) | 64 (131) | 66 (99) |
+| 16 | 126 (200) | 126 (206) | 109 (153) |
+| 32 | 252 (327) | 214 (313) | 190 (260) |
+| 64 | 499 (583) | 398 (543) | 369 (466) |
+
+NeMo as eight single-threaded processes on the same machine: 1,016 requests per minute, with a
+mean latency of 451 ms.
+
+Open loop, mean latency in milliseconds (p99) at a fixed arrival rate — past its capacity a
+server's queue grows for as long as the test runs, which shows as seconds:
+
+| requests per minute | 6,000 | 7,000 | 8,000 | 9,000 | 10,000 |
+|---|---|---|---|---|---|
+| 8 workers | 64 (148) | 96 (240) | 549 (1,269) | 1,702 (3,251) | 3,063 (5,683) |
+| 4 workers, `--batch 8` | 51 (134) | **64** (179) | **91** (202) | **104** (198) | **199** (373) |
+
+So the capacity of this machine is about 7,500 requests per minute without batching and 10,100
+with it, and one worker per physical core is the better layout once requests are batched (two
+workers on the hyper-threads of one core share its L2). Every answer of these runs was compared per
+utterance: no utterance ever got a second transcript, batched or not.
+
+Why batching helps: the engine is bound by reading weights from memory, and a batch reads them once
+for all its utterances. At one thread, batches of eight take 22.3 ms per utterance against 33.5 ms
+one at a time (×1.5); beyond that the activations of the batch no longer fit in L2. Long clips
+already spread each weight over hundreds of rows and gain nothing, which is why a batch is capped at
+30 s of audio.
+
+The loaded model takes about 0.9 GB of resident memory.
+
+## The 33M edge checkpoints
+
+[`typhoon-asr-edge`](https://huggingface.co/typhoon-ai/typhoon-asr-edge) and
+[`typhoon-asr-edge-streaming`](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming): a
+16 × 256 encoder with a TDT and a CTC head. Measured in November 2026 on the same machine type,
+against NeMo 2.4.0 on its CPU in fp32, one utterance at a time; CER as defined above.
+
+`typhoon-asr-edge`:
+
+| | gs2_bench | TVSpeech |
+|---|---|---|
+| CER, NeMo, greedy | 6.63 | 8.41 |
+| CER, this engine, greedy: f32 path / AMX path | 6.63 / 6.61 | 8.41 / 8.40 |
+| transcripts identical to NeMo's: f32 path / AMX path | 1,000 of 1,000 / 99.3 % | 570 of 570 / 92.8 % |
+| CER, this engine, patch decoding (the default) | **6.29** | **8.08** |
+| one request, 8 threads: greedy / patch decoding | 6.3 / 6.7 ms | 36.6 / 40.2 ms |
+| one request, 1 thread, patch decoding | 15.2 ms | |
+
+On the f32 path the engine's greedy transcripts of both sets are NeMo's without exception; the
+same holds for the streaming checkpoint in each of its three attention contexts (1,570 of 1,570
+each). Patch decoding is what a hybrid checkpoint decodes with unless `--patch off` is given.
+
+`typhoon-asr-edge-streaming` as a stream (`typhoon-asr-edge stream`: packets of 100 ms, one thread
+per stream, fixed log-mel statistics, the greedy tokens as they come):
+
+| | look-ahead 0.96 s (`130,12`, the default) | look-ahead 0.48 s (`70,6`) |
+|---|---|---|
+| chunk | 1.04 s | 0.56 s |
+| CER gs2_bench / TVSpeech | 7.51 / 10.05 | 8.37 / 11.43 |
+| text equal to the one-shot decode, 300 gs2_bench utterances | 297 | 299 |
+| a token is final after (mean / 90th percentile) | 0.42 / 0.82 s | 0.21 / 0.44 s |
+| compute per chunk, mean / maximum | 6.9 / 11.7 ms | 5.6 / 8.0 ms |
+| compute per second of audio | 0.8 % of one core | 1.1 % |
+| real-time streams on the 8 vCPUs, 8 / 16 / 32 streams at once | 640 / 633 / 635 | 498 / 504 / 497 |
+| the same with 23.7 s utterances, 8 at once | 429 | 413 |
+
+Text that has been emitted never changed in any of these runs. The capacity rows are compute
+alone — `stream --concurrency N` divides the audio it decoded by the wall time — so a server has
+that much to spend on streams before the WebSocket and the voice activity detection take their
+share. A loaded 33M model takes about 0.4 GB of resident memory (measured on a MacBook: 371–398 MB
+while streaming).
+
+Keyword boosting, per request with a 50-entry list on the 2,062 utterances of thai-contextasr-bench
+(`bias@50`, 9.9 s per utterance), from the engine's profiler: spotting the entries takes 4.2 ms and
+the evidence for the four candidates per request that reach the verifier 15.4 ms, of which the
+extended features are 0.15 ms — 20 ms in all for `typhoon-asr-edge` and 21.5 ms for the streaming
+checkpoint. The benchmark is hard on purpose: every list is
+built to resemble its utterance, and every request brings a list the process has not seen, whose
+Latin entries are transliterated once (another 27 ms here; cached per entry afterwards).
+
+## Apple Silicon
+
+MacBook Pro, M2 Pro (6 performance + 4 efficiency cores), built with no flags. There is no AMX on a
+Mac: matrix products go through Accelerate and the rest is NEON, f32 end to end. The table is the
+115M model in October 2026 on macOS 26.4; [the session of 2026-11-26](#by-machine-and-model), on
+macOS 27.2 and with the 33M checkpoints, came out about a tenth faster.
+
+| gs2_bench | |
+|---|---|
+| `verify` against NeMo | ALL MATCH |
+| CER (NeMo 5.47); transcripts identical to NeMo's | 5.47; 99.0 % |
+| one request, 1 / 2 / 4 threads | 30.0 / 28.1 / 29.6 ms |
+| long form (25 s clips), 1 / 2 / 4 threads | 161 / 141 / 120 ms |
+| server, 4 workers, 4 clients | 4,895 requests per minute, mean latency 46 ms |
+
+More threads help little because the products run on one matrix coprocessor per core cluster, so
+the command line defaults to two.
+
+## Other platforms
+
+Everything that is neither an AMX machine nor macOS takes the portable f32 path through the `gemm`
+crate. It gives the same result and nobody has tuned it. One data point, Linux on ARM (a container
+on the same M2 Pro, four threads): `verify` ALL MATCH, transcripts identical to the macOS build's,
+124 ms per gs2_bench utterance — about four times the Accelerate number.
+
+## Choosing threads and workers
+
+- **Command line**: `--threads 0` (the default) uses every core on Linux and two threads on macOS.
+- **Server, lowest latency**: `--workers` = number of vCPUs. A request is decoded by one thread, so
+  its latency is the one-thread number above while a worker is free.
+- **Server, most requests per minute**: `--workers` = number of physical cores and `--batch 8`.
+  Nothing changes below saturation; above it the throughput ceiling rises by about a third.
+- `TYPHOON_PIN=1` pins worker *i* to CPU *i*, which helps when the scheduler moves workers between
+  cores of a busy machine.
+
+## Reproducing
+
+The by-machine tables, on any machine with the exported models under `models/` and the test sets
+under `data/`:
+
+```bash
+python baseline/prepare_data.py --sets tvspeech contextasr
+# the audio of gs2_bench is a dataset of its own on the Hub
+python baseline/prepare_data.py --sets gs2_bench --gs2-audio OWNER/gs2_bench
+
+# every model, one request at a time: thread counts, the threads of the long sets, streams at once
+baseline/bench_table.sh out/this-machine "1 2 4 8" 8 16
+# the server: "<workers>:<batch>:<clients>,..." (needs a Python with aiohttp)
+baseline/bench_table_server.sh out/this-machine "8:1:8,16,64 4:8:64"
+python baseline/bench_table.py "this machine=out/this-machine"      # the tables, in markdown
+```
+
+`bench_table.sh` needs the binary and a shell, nothing else, so it also runs inside the server's
+container image (`BIN=/usr/local/bin/typhoon-asr-edge MODELS=/models DATA=…`).
+
+The detailed tables, step by step:
+
+```bash
+BIN=engine/target/release/typhoon-asr-edge
+M=models/typhoon-asr-realtime
+
+# accuracy and latency of the engine: per-utterance hypotheses and timings in one JSON
+$BIN --threads 8 bench --model $M --manifest data/gs2_bench/manifest.jsonl --out engine_gs2.json
+python engine/tools/score.py engine_gs2.json
+
+# the NeMo baseline (an environment with nemo_toolkit[asr]): CER, single-request latency, 8 processes
+python baseline/bench_nemo.py --mode cer --nemo typhoon-asr-realtime.nemo \
+    --manifest data/gs2_bench/manifest.jsonl --threads 4 --batch-size 16 --out nemo_cer_gs2.json
+python baseline/bench_nemo.py --mode latency --nemo typhoon-asr-realtime.nemo \
+    --manifest data/gs2_bench/manifest.jsonl --threads 8 --limit 300 --skip-api --out nemo_latency.json
+python baseline/bench_nemo.py --mode mp --nemo typhoon-asr-realtime.nemo \
+    --manifest data/gs2_bench/manifest.jsonl --workers 8 --threads 1 --limit 800 --out nemo_mp.json
+python engine/tools/score.py engine_gs2.json --nemo nemo_cer_gs2.json    # both CERs, identical transcripts
+
+# the server under load (loadtest.py needs aiohttp)
+engine/target/release/typhoon-asr-edge-server --model $M --workers 8 --port 8090 &
+python engine/tools/loadtest.py --url http://127.0.0.1:8090/v1/transcribe \
+    --manifest data/gs2_bench/manifest.jsonl --concurrency 8 --requests 1000 --out load_c8.json
+python engine/tools/loadtest.py --url http://127.0.0.1:8090/v1/transcribe \
+    --manifest data/gs2_bench/manifest.jsonl --concurrency 64 --rate 8000 --requests 1500 --out load_r8000.json
+
+# batches against one utterance at a time: time per utterance, and that the output is bit-identical
+$BIN --threads 1 batch --model $M --manifest data/gs2_bench/manifest.jsonl --sizes 4,8
+```
+
+Cloud VMs drift by 10–20 % within minutes. Compare two builds in the same session, alternating
+runs, and discard the first run after a VM starts.

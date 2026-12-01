@@ -1,0 +1,62 @@
+{
+ "sample_rate": 16000,
+ "preprocessor": {
+  "n_fft": 512,
+  "win_length": 400,
+  "hop_length": 160,
+  "n_mels": 80,
+  "window": "hann",
+  "normalize": "per_feature",
+  "preemph": 0.97,
+  "log_zero_guard_type": "add",
+  "log_zero_guard_value": 5.960464477539063e-08,
+  "mag_power": 2.0,
+  "dither": 1e-05,
+  "pad_to": 0,
+  "center": true
+ },
+ "encoder": {
+  "feat_in": 80,
+  "n_layers": 17,
+  "d_model": 512,
+  "n_heads": 8,
+  "ff_expansion_factor": 4,
+  "subsampling": "dw_striding",
+  "subsampling_factor": 8,
+  "subsampling_conv_channels": 256,
+  "conv_kernel_size": 9,
+  "conv_norm_type": "batch_norm",
+  "self_attention_model": "rel_pos",
+  "xscaling": true,
+  "untie_biases": true,
+  "pos_emb_max_len": 5000,
+  "att_context_size": [
+   -1,
+   -1
+  ],
+  "att_context_style": "regular",
+  "conv_context_size": null,
+  "causal_downsampling": false
+ },
+ "decoder": {
+  "pred_hidden": 640,
+  "pred_rnn_layers": 1,
+  "vocab_size": 2048,
+  "blank_as_pad": true
+ },
+ "joint": {
+  "joint_hidden": 640,
+  "activation": "relu",
+  "num_classes": 2048,
+  "encoder_hidden": 512
+ },
+ "decoding": {
+  "model_type": "rnnt",
+  "strategy": "greedy_batch",
+  "max_symbols": 10,
+  "durations": []
+ },
+ "ctc": null,
+ "blank_id": 2048,
+ "n_tensors": 688
+}

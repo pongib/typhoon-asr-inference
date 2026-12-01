@@ -1,0 +1,19 @@
+typhoon-asr is starting: {{ if .Values.autoscaling.enabled }}{{ .Values.autoscaling.minReplicas }} to {{ .Values.autoscaling.maxReplicas }} pods{{ else }}{{ .Values.replicaCount }} pod(s){{ end }} with {{ .Values.server.workers }} worker threads each.
+A pod is ready when its models are loaded and its workers are warm.
+
+  kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "typhoon-asr.fullname" . }}
+  helm --namespace {{ .Release.Namespace }} test {{ .Release.Name }}
+
+Try it from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "typhoon-asr.fullname" . }} 8080:{{ .Values.service.port }}
+  curl -s {{ if include "typhoon-asr.apiKeySecret" . }}-H "Authorization: Bearer $KEY" {{ end }}--data-binary @clip.wav localhost:8080/v1/transcribe
+  # and http://localhost:8080/ is the test page (microphone, files, live streaming)
+{{ if not (include "typhoon-asr.apiKeySecret" .) }}
+WARNING: no API key is set (apiKey.value / apiKey.existingSecret). The API is open to whoever
+reaches the Service.
+{{ end }}
+{{- if .Values.ingress.enabled }}
+WebSocket streaming goes through the Ingress: its proxy has to pass the upgrade, and its read
+timeout has to be longer than server.streaming.idleTimeout ({{ .Values.server.streaming.idleTimeout }} s).
+{{ end }}

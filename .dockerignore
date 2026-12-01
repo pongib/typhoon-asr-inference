@@ -1,0 +1,12 @@
+# keep the docker build context small: only the Rust sources and the exported model dirs are needed
+engine/target
+data
+engine_ref
+results
+.venv*
+**/.venv*
+**/__pycache__
+*.nemo
+*.tgz
+*.log
+.git

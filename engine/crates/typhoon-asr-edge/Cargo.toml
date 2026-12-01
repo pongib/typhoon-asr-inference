@@ -1,0 +1,25 @@
+[package]
+name = "typhoon-asr-edge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "CPU inference engine for the Typhoon ASR FastConformer models (RNN-T, TDT and CTC heads), written from scratch in Rust"
+
+[dependencies]
+anyhow = "1"
+gemm = "0.19"
+rayon = "1"
+realfft = "3"
+num-complex = "0.4"
+safetensors = "0.8"
+memmap2 = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hound = "3"
+libc = "0.2"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+rand = "0.8"

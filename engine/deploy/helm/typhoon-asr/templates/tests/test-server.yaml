@@ -1,0 +1,59 @@
+{{- $keySecret := include "typhoon-asr.apiKeySecret" . -}}
+{{- $url := printf "http://%s:%v" (include "typhoon-asr.fullname" .) .Values.service.port -}}
+# `helm test <release>`: the Service answers, lists its models and transcribes a second of silence.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "typhoon-asr.fullname" . }}-test
+  labels:
+    {{- include "typhoon-asr.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.podSecurityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: check
+      image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      # the image's own curl and ffmpeg
+      command: ["sh", "-ec"]
+      args:
+        - |
+          # Right after an upgrade the Service may still reach a pod that is being replaced, and such
+          # a pod answers 503 on /healthz: try again for a while before calling it a failure.
+          retry="--retry 8 --retry-delay 2 --retry-connrefused"
+          curl -sf $retry {{ $url }}/healthz
+          echo
+          curl -sf $retry {{ $url }}/v1/models
+          echo
+          ffmpeg -loglevel error -f lavfi -i anullsrc=r=16000:cl=mono -t 1 -c:a pcm_s16le /tmp/silence.wav
+          curl -sf $retry ${TYPHOON_API_KEY:+-H "Authorization: Bearer $TYPHOON_API_KEY"} --data-binary @/tmp/silence.wav {{ $url }}/v1/transcribe
+          echo
+      {{- if $keySecret }}
+      env:
+        - name: TYPHOON_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ $keySecret }}
+              key: {{ .Values.apiKey.secretKey }}
+      {{- end }}
+      {{- with .Values.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}

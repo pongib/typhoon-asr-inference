@@ -1,0 +1,3 @@
+# the least a release needs
+image:
+  repository: registry.example.com/typhoon-asr-edge-server
