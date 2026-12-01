@@ -155,9 +155,9 @@ decoding of the same checkpoint.
 Greedy decoding of `typhoon-asr-edge` with this engine gives 6.61 on gs2_bench; patch decoding
 is what lowers it. A loaded 115M model takes about 0.9 GB of memory and a 33M model about 0.4 GB.
 Measured on 2026-11-26, one session per machine with nothing else running; NeMo's numbers are
-NeMo 3.0.0 with PyTorch 2.15.0, measured on 2026-12-01. Per-thread tables,
-long-form audio, streaming latency and how to reproduce all of it:
-[docs/performance.md](docs/performance.md).
+NeMo 3.0.0 with PyTorch 2.15.0, measured on 2026-12-01. Per-thread tables, long-form audio,
+streaming latency, the comparison with NeMo 2.4.0 that the technical report quotes, and how to
+reproduce all of it: [docs/performance.md](docs/performance.md).
 
 ## Models
 
