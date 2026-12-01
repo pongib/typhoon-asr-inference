@@ -2,7 +2,8 @@
 """Reference baseline (NVIDIA NeMo) for the models this repo serves, e.g.
   --nemo models/typhoon-asr-realtime.nemo     (115M, RNN-T; the default)
   --nemo models/<hybrid-model>.nemo           (a TDT + CTC hybrid)
-The checkpoints load unchanged in the NeMo 2.4.0 / torch 2.8.0 CPU venv used here. `--head tdt`
+The checkpoints load unchanged in NeMo 2.4.0 with torch 2.8.0 and in NeMo 3.0.0 with torch 2.15.0
+(CPU builds), and this script runs as it is under both. `--head tdt`
 (default) decodes with the model's transducer head (greedy_batch, the model cards' numbers; RNN-T
 or TDT, whichever the checkpoint has), `--head ctc` switches a hybrid model to its auxiliary CTC head.
 

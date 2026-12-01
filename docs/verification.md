@@ -45,6 +45,16 @@ The last line names the path that ran. On an AMX machine run it twice — as it 
 bf16 path the tensor differences are larger (rounding to 16 bits) and the tokens of the
 verification clips are still NeMo's.
 
+**Which NeMo.** The dumps have to come from NeMo 2.4, as in the command above. NeMo 2.5 changed
+its log-mel front end at the two ends of an utterance — the signal is padded with zeros instead of
+its reflection, and the last frame no longer counts — and the engine computes the features the
+earlier way. With dumps of NeMo 3.0.0, `verify` therefore reports the features as different and
+`MISMATCHES FOUND`: about 1 % relative, nearly all of it in the first frame and in the last one,
+which the newer front end sets to zero (the frames between them differ by less than 0.1 in units
+of the normalised features). Everything after the front end is the same computation: of twelve
+clips checked that way, four per checkpoint, the decoded tokens were NeMo's on eleven. What the
+difference does over whole test sets is in the next section.
+
 ## 2. Transcripts and error rates over whole test sets
 
 `bench` writes every hypothesis; `baseline/bench_nemo.py --mode cer` does the same for NeMo, and
@@ -53,14 +63,16 @@ verification clips are still NeMo's.
 
 | set | CER, NeMo | CER, engine (AMX bf16) | identical transcripts |
 |---|---|---|---|
-| gs2_bench (1,000) | 5.47 | 5.49 | 98.5 % |
-| TVSpeech (570) | 8.35 | 8.34 | 91.6 % |
-| thai-contextasr-bench (2,062) | 10.34 | 10.36 | 95.0 % |
+| gs2_bench (1,000) | 5.54 | 5.49 | 96.9 % |
+| TVSpeech (570) | 8.27 | 8.34 | 83.2 % |
+| thai-contextasr-bench (2,062) | 10.37 | 10.36 | 91.1 % |
 
-A transcript that differs is a greedy decision between two tokens whose scores are almost equal;
-which way it falls changes with bf16 rounding, and in NeMo itself with the batch size and the
-numeric precision. That is why the gate is the error rate (within 0.02 of NeMo's) together with
-`verify`, and not 100 % identical strings.
+NeMo here is NeMo 3.0.0 with PyTorch 2.15.0. A transcript that differs is, apart from the front
+end's two ends, a greedy decision between two tokens whose scores are almost equal; which way it
+falls changes with bf16 rounding, and in NeMo itself with the batch size, the numeric precision
+and the version: NeMo 3.0.0 and NeMo 2.4.0 agree on 96.8 % of the gs2_bench transcripts. That is
+why the gate is the error rate (within 0.1 of NeMo's) together with `verify`, and not 100 %
+identical strings.
 
 ## 3. Against the previous build
 

@@ -15,12 +15,13 @@ the picture stays readable there, and where the two agree the surface is the pag
 from pathlib import Path
 
 # milliseconds to transcribe one utterance: mean over the first 300 utterances of gs2_bench (3.7 s
-# each), 8 threads on a GCP c3-standard-8 (4 Sapphire Rapids cores); NeMo 2.4.0 + PyTorch 2.8.0 on
-# its CPU, in the same session (2026-11-26)
+# each) on a GCP c3-standard-8 (4 Sapphire Rapids cores), each at its fastest thread count: the
+# engine at 8, NeMo 3.0.0 + PyTorch 2.15.0 at 4, in one session (2026-12-01, the median of three
+# rounds)
 DATA = [
     # model, size, this engine, NeMo
-    ("typhoon-asr-realtime", "115M parameters", 13.1, 102.2),
-    ("typhoon-asr-edge", "33M parameters", 6.6, 56.7),
+    ("typhoon-asr-realtime", "115M parameters", 13.4, 91.4),
+    ("typhoon-asr-edge", "33M parameters", 6.8, 51.8),
 ]
 SERIES = ("this engine", "NeMo + PyTorch, same CPU")
 

@@ -5,7 +5,7 @@
 **Thai speech recognition on plain CPUs.**
 
 A Rust inference engine for the [Typhoon ASR](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) models:<br>
-no Python, no GPU, NeMo's transcripts, at several times NeMo's speed.
+no Python or GPU needed, the same accuracy as NeMo, several times faster.
 
 [![CI](https://github.com/pongib/typhoon-asr-inference/actions/workflows/ci.yml/badge.svg)](https://github.com/pongib/typhoon-asr-inference/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -20,11 +20,11 @@ no Python, no GPU, NeMo's transcripts, at several times NeMo's speed.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-light.svg">
-    <img alt="Bar chart of the time to transcribe one utterance. typhoon-asr-realtime (115M parameters): 13.1 ms with this engine, 102 ms with NeMo. typhoon-asr-edge (33M parameters): 6.6 ms with this engine, 57 ms with NeMo." src="docs/assets/bench-light.svg" width="760">
+    <img alt="Bar chart of the time to transcribe one utterance. typhoon-asr-realtime (115M parameters): 13.4 ms with this engine, 91 ms with NeMo. typhoon-asr-edge (33M parameters): 6.8 ms with this engine, 52 ms with NeMo." src="docs/assets/bench-light.svg" width="760">
   </picture>
 </p>
 <p align="center">
-  <i>Mean time to transcribe one utterance (the first 300 of gs2_bench, 3.7 s each), eight threads on a four-core Sapphire Rapids VM; NeMo 2.4.0 with PyTorch 2.8.0 on the same CPU. Lower is better. <a href="docs/performance.md">Method and every result</a>.</i>
+  <i>Mean time to transcribe one utterance (the first 300 of gs2_bench, 3.7 s each) on a four-core Sapphire Rapids VM, each at its fastest thread count: this engine at eight, NeMo 3.0.0 with PyTorch 2.15.0 at four. Lower is better. <a href="docs/performance.md">Method and every result</a>.</i>
 </p>
 
 `typhoon-asr-inference` loads a NeMo checkpoint of the Typhoon ASR FastConformer family and runs
@@ -35,12 +35,12 @@ transcripts must not change.
 ## Highlights
 
 - **Fast on plain CPUs.** `typhoon-asr-realtime` (115M parameters) transcribes a 3.7 s utterance
-  in 13 ms on four Sapphire Rapids cores — 7.8 times as fast as NeMo on the same machine — and
+  in 13 ms on four Sapphire Rapids cores — about seven times as fast as NeMo on the same machine — and
   one 8-vCPU VM answers about 7,400 requests a minute, 10,100 with request batching.
   [Benchmarks](#benchmarks)
-- **The same output as NeMo.** `verify` compares the mel features, the encoder activations and the
-  decoded tokens with NeMo's, layer by layer; on three public test sets the character error rate
-  is within 0.02 of NeMo's. [Correctness](#correctness)
+- **NeMo's accuracy.** On three public test sets the character error rate is within 0.1 of
+  NeMo's, and `verify` checks the engine against NeMo tensor by tensor: mel features, encoder
+  activations, decoded tokens. [Correctness](#correctness)
 - **x86-64 and Apple Silicon.** bf16 kernels on Intel AMX (Sapphire Rapids and later), Accelerate
   and NEON on M-series Macs, a portable f32 path everywhere else. The path is picked at start-up.
 - **A server in the box.** HTTP with an OpenAI-shaped endpoint, WebSocket streaming with partial
@@ -114,12 +114,13 @@ request at a time. *Live streams* is the number of live audio streams that
 | GCP `c3-standard-8`: 4 Sapphire Rapids cores | 12.9 ms | 6.5 ms | 651 |
 | GCP `n4-highcpu-16`: 8 Emerald Rapids cores | 9.0 ms | 5.1 ms | 1,438 |
 | MacBook Pro: Apple M2 Pro | 25.6 ms | 11.3 ms | 542 |
-| *NeMo on the `c3-standard-8`* | *102 ms* | *57 ms* | – |
+| *NeMo on the `c3-standard-8`* | *91 ms* | *52 ms* | – |
 
 *Eight threads on the two Xeons and four on the Mac, the fastest setting of each. The Xeons run
-the AMX bf16 kernels, the Mac the f32 path on Accelerate. NeMo's row is NeMo 2.4.0 with PyTorch
-2.8.0 (fp32) at eight threads over the first 300 utterances, where the engine takes 13.1 ms and
-6.6 ms. Live streams are counted at 0.96 s of look-ahead.*
+the AMX bf16 kernels, the Mac the f32 path on Accelerate. NeMo's row is NeMo 3.0.0 with PyTorch
+2.15.0 (fp32) at four threads, its fastest setting, over the first 300 utterances in a session of
+2026-12-01, in which the engine took 13.4 ms and 6.8 ms over the same utterances. Live streams are
+counted at 0.96 s of look-ahead.*
 
 **Serving.** The HTTP server kept busy by a fixed number of clients, each sending its next request
 as soon as the last one is answered (the same utterances). *Requests per minute* is how many the
@@ -146,14 +147,15 @@ decoding of the same checkpoint.
 
 | Model | Decoding | gs2_bench | TVSpeech | thai-contextasr-bench |
 |---|---|---:|---:|---:|
-| 115M | NeMo, greedy | 5.47 | 8.35 | 10.34 |
+| 115M | NeMo, greedy | 5.54 | 8.27 | 10.37 |
 | 115M | this engine, greedy | 5.49 | 8.34 | 10.36 |
-| 33M | NeMo, greedy | 6.63 | 8.41 | – |
-| 33M | this engine, patch decoding (the default) | **6.29** | **8.08** | 9.36 |
+| 33M | NeMo, greedy | 6.57 | 8.37 | 9.59 |
+| 33M | this engine, patch decoding (the default) | **6.29** | **8.08** | **9.36** |
 
 Greedy decoding of `typhoon-asr-edge` with this engine gives 6.61 on gs2_bench; patch decoding
 is what lowers it. A loaded 115M model takes about 0.9 GB of memory and a 33M model about 0.4 GB.
-Measured on 2026-11-26, one session per machine with nothing else running. Per-thread tables,
+Measured on 2026-11-26, one session per machine with nothing else running; NeMo's numbers are
+NeMo 3.0.0 with PyTorch 2.15.0, measured on 2026-12-01. Per-thread tables,
 long-form audio, streaming latency and how to reproduce all of it:
 [docs/performance.md](docs/performance.md).
 
@@ -282,14 +284,21 @@ engine/target/release/typhoon-asr-edge verify \
 # ... ALL MATCH
 ```
 
-On the f32 paths the activations match NeMo's to float precision and the decoded tokens are
-NeMo's; the AMX path rounds the weights and inputs of its linear layers to bf16, which flips a
+Against those dumps the f32 paths match NeMo's activations to float precision and decode NeMo's
+tokens; the AMX path rounds the weights and inputs of its linear layers to bf16, which flips a
 near-tie on a few percent of utterances and moves CER by at most 0.02 either way. Every
 optimisation is held to "the transcripts did not change".
 
+The dumps are made with NeMo 2.4.0 because NeMo 2.5 changed how the log-mel features are computed
+at the two ends of an utterance (zero instead of reflected padding, one frame fewer counted at
+the end), and the engine computes them the earlier way. Against NeMo 3.0.0 its features
+therefore differ by about 1 % and a share of the transcripts are not the same string (3 % of
+gs2_bench for the 115M model, more of the long utterances), while the character error rate stays
+within 0.1 on every set: the table under [Benchmarks](#benchmarks) is against NeMo 3.0.0.
+
 | What is claimed | How it is checked |
 |---|---|
-| The engine computes what NeMo computes | `verify`: mel features, every encoder layer and both heads' tokens against NeMo's, tensor by tensor |
+| The engine computes what NeMo computes | `verify`: mel features, every encoder layer and both heads' tokens against NeMo 2.4.0's, tensor by tensor |
 | A change does not move the transcripts | every build is compared with the one before it, utterance by utterance, over three public test sets |
 | The pruning in front of the keyword spotters never drops a spot the full search would keep; after the verifier only candidates over their threshold are written, never two on one frame | Lean 4 proofs, no `sorry` ([formal/lean](formal/lean)) |
 | The thread pool loses no wake-up, the batched decoder strands no request, a streaming session delivers its events in order and always ends | TLA+ models checked with TLC, each with deliberately broken variants that must fail ([formal/tla](formal/tla)) |
