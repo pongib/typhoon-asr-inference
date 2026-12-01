@@ -8,6 +8,7 @@ A Rust inference engine for the [Typhoon ASR](https://huggingface.co/typhoon-ai/
 no Python or GPU needed, the same accuracy as NeMo, several times faster.
 
 [![CI](https://github.com/pongib/typhoon-asr-inference/actions/workflows/ci.yml/badge.svg)](https://github.com/pongib/typhoon-asr-inference/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/typhoon-asr.svg)](https://crates.io/crates/typhoon-asr)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.90%2B-orange.svg)](#quick-start)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS-lightgrey.svg)](#status-and-limits)
@@ -100,11 +101,12 @@ No Thai audio at hand? `python baseline/prepare_data.py --sets tvspeech` downloa
 clips to `data/tvspeech/wav/`. The command line reads 16 kHz mono PCM wav only; the server
 converts anything ffmpeg can read (mp3, m4a, webm, other sample rates) when `ffmpeg` is installed.
 
-The two programs can also be installed without a clone; the model directories still come from
-the export step above:
+The two programs are also on [crates.io](https://crates.io/crates/typhoon-asr): one command
+installs `typhoon-asr` and `typhoon-asr-server` without a clone. The model directories still come
+from the export step above.
 
 ```bash
-cargo install --git https://github.com/pongib/typhoon-asr-inference --locked typhoon-asr
+cargo install typhoon-asr --locked
 ```
 
 ## Benchmarks
@@ -232,9 +234,8 @@ The command line and the server are thin layers over the library of the same pac
 Rust project, with the two programs' own dependencies left out:
 
 ```toml
-[dependencies.typhoon-asr]
-git = "https://github.com/pongib/typhoon-asr-inference"
-default-features = false
+[dependencies]
+typhoon-asr = { version = "0.1", default-features = false }
 ```
 
 ```rust

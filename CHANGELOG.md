@@ -6,9 +6,10 @@
   (`engine/crates/typhoon-asr`): the library and, behind the default features `cli` and `server`,
   the two programs, which are now called `typhoon-asr` (it was `typhoon-asr-edge`) and
   `typhoon-asr-server` (it was `typhoon-asr-edge-server`). Their subcommands and flags are
-  unchanged; scripts, container images and manifests that name the programs have to follow. One
-  `cargo install typhoon-asr` gives both; a project that wants the library alone depends on the
-  package with `default-features = false`.
+  unchanged; scripts, container images and manifests that name the programs have to follow. The
+  package is on [crates.io](https://crates.io/crates/typhoon-asr): one `cargo install typhoon-asr`
+  gives both programs, and a project that wants the library alone depends on it with
+  `default-features = false`.
 - For code: the library is `typhoon_asr` (it was `typhoon_asr_edge`), the three former crates
   (the library, the command line, the server) are gone from the source tree, and one program is
   built with `cargo build -p typhoon-asr --bin <name>`. The examples name the container image
