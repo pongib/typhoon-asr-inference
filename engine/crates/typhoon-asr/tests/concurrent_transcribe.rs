@@ -2,7 +2,7 @@
 //! alone. Needs the exported weights of the public checkpoint (models/typhoon-asr-realtime); the
 //! test is skipped when they are absent.
 use std::path::Path;
-use typhoon_asr_edge::Model;
+use typhoon_asr::Model;
 
 /// Three seconds of deterministic noise with a tone: not speech, but the same samples every time.
 fn samples(seed: u32) -> Vec<f32> {
@@ -26,7 +26,7 @@ fn overlapping_transcriptions_equal_sequential_ones() {
         return;
     }
     // more than one pool thread, so that a transcription uses parallel regions
-    typhoon_asr_edge::pool::init(4);
+    typhoon_asr::pool::init(4);
     let model = Model::load(&dir).unwrap();
     let inputs: Vec<Vec<f32>> = (1..=4).map(samples).collect();
     let alone: Vec<Vec<usize>> = inputs.iter().map(|s| model.transcribe(s).unwrap().tokens).collect();

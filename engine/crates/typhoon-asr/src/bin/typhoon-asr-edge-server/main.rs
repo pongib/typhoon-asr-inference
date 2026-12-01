@@ -66,13 +66,13 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
 use tower_http::cors::{Any, CorsLayer};
-use typhoon_asr_edge::{parse_list, Boost, Entry, Hit, Keyword, Model};
+use typhoon_asr::{parse_list, Boost, Entry, Hit, Keyword, Model};
 
 mod stream;
 
 // every allocation of 1 KB or more on a cache-line boundary (see `aligned`)
 #[global_allocator]
-static GLOBAL: typhoon_asr_edge::aligned::AlignedAlloc = typhoon_asr_edge::aligned::AlignedAlloc;
+static GLOBAL: typhoon_asr::aligned::AlignedAlloc = typhoon_asr::aligned::AlignedAlloc;
 
 
 #[derive(Parser)]
@@ -354,8 +354,8 @@ struct BatcherState {
 }
 
 struct BatchSlot {
-    item: typhoon_asr_edge::decoder::BatchItem,
-    reply: crossbeam_channel::Sender<(typhoon_asr_edge::Decoded, f64)>,
+    item: typhoon_asr::decoder::BatchItem,
+    reply: crossbeam_channel::Sender<(typhoon_asr::Decoded, f64)>,
     started: Instant,
 }
 
@@ -365,15 +365,15 @@ impl Batcher {
     }
 
     /// Decode `enc` through the shared batch; returns (decoded, decoder ms).
-    fn decode(&self, model: &Model, enc: typhoon_asr_edge::tensor::Mat) -> (typhoon_asr_edge::Decoded, f64) {
-        use typhoon_asr_edge::decoder::BatchItem;
+    fn decode(&self, model: &Model, enc: typhoon_asr::tensor::Mat) -> (typhoon_asr::Decoded, f64) {
+        use typhoon_asr::decoder::BatchItem;
         let item = model.decoder.batch_new(&enc);
         let (tx, rx) = crossbeam_channel::bounded(1);
         let mut st = self.state.lock().unwrap();
         st.queue.push(BatchSlot { item, reply: tx, started: Instant::now() });
         if st.leader {
             drop(st);
-            return rx.recv().unwrap_or_else(|_| (typhoon_asr_edge::Decoded::default(), 0.0));
+            return rx.recv().unwrap_or_else(|_| (typhoon_asr::Decoded::default(), 0.0));
         }
         st.leader = true;
         let mut active: Vec<BatchSlot> = Vec::new();
@@ -404,7 +404,7 @@ impl Batcher {
             st = self.state.lock().unwrap();
         }
         drop(st);
-        rx.recv().unwrap_or_else(|_| (typhoon_asr_edge::Decoded::default(), 0.0))
+        rx.recv().unwrap_or_else(|_| (typhoon_asr::Decoded::default(), 0.0))
     }
 }
 
@@ -628,7 +628,7 @@ fn job_samples(job: &Job) -> Result<Vec<f32>, String> {
     }
 }
 
-fn respond(job: &Job, samples: &[f32], tr: typhoon_asr_edge::Transcript, queue_ms: f64, decode_wav_ms: f64, picked: Instant) -> TranscribeResponse {
+fn respond(job: &Job, samples: &[f32], tr: typhoon_asr::Transcript, queue_ms: f64, decode_wav_ms: f64, picked: Instant) -> TranscribeResponse {
     let words = words(&tr.tokens, &tr.frames, &job.model.model.tokenizer.pieces);
     TranscribeResponse {
         words,
@@ -662,15 +662,15 @@ fn run_one(job: Job) {
                     let (enc, feat_ms, enc_ms) = job.model.model.encode(&samples);
                     let n_enc = enc.rows;
                     let (dec, dec_ms) = b.decode(&job.model.model, enc);
-                    Ok(typhoon_asr_edge::Transcript {
+                    Ok(typhoon_asr::Transcript {
                         text: job.model.model.tokenizer.decode(&dec.tokens),
-                        head: typhoon_asr_edge::Head::Transducer,
+                        head: typhoon_asr::Head::Transducer,
                         tokens: dec.tokens,
                         frames: dec.frames,
                         durations: dec.durations,
                         n_mel_frames: 0,
                         n_enc_frames: n_enc,
-                        timing: typhoon_asr_edge::Timing { feat_ms, enc_ms, dec_ms, kws_ms: 0.0, total_ms: feat_ms + enc_ms + dec_ms },
+                        timing: typhoon_asr::Timing { feat_ms, enc_ms, dec_ms, kws_ms: 0.0, total_ms: feat_ms + enc_ms + dec_ms },
                         keywords: Vec::new(),
                         patches: Vec::new(),
                         patch_stats: None,
@@ -1107,18 +1107,18 @@ fn parse_model_arg(s: &str) -> (String, PathBuf) {
 async fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(b) = &args.beam {
-        if typhoon_asr_edge::decoder::BeamCfg::parse(b).is_none() {
+        if typhoon_asr::decoder::BeamCfg::parse(b).is_none() {
             eprintln!("--beam takes N[,margin[,ctc_weight[,prune[,dur_margin]]]]");
             std::process::exit(2);
         }
         std::env::set_var("TYPHOON_BEAM", b);
     }
     if let Some(p) = &args.patch {
-        if typhoon_asr_edge::patch::PatchCfg::parse(p).is_none() && !matches!(p.as_str(), "0" | "off" | "none") {
+        if typhoon_asr::patch::PatchCfg::parse(p).is_none() && !matches!(p.as_str(), "0" | "off" | "none") {
             eprintln!("--patch takes off | margin[,dur_margin[,prune[,horizon[,max_alts[,ctc_weight[,theta[,depth[,script_margin[,script_horizon[,script_prune[,script_alts]]]]]]]]]]]");
             std::process::exit(2);
         }
-        if args.batch_decode > 0 && typhoon_asr_edge::patch::PatchCfg::parse(p).is_some() {
+        if args.batch_decode > 0 && typhoon_asr::patch::PatchCfg::parse(p).is_some() {
             eprintln!("--patch decodes inside the worker; it cannot be combined with --batch-decode");
             std::process::exit(2);
         }
@@ -1138,9 +1138,9 @@ async fn main() -> Result<()> {
         }
         std::env::set_var("TYPHOON_ATT_CONTEXT", c);
     }
-    typhoon_asr_edge::tune_allocator();
+    typhoon_asr::tune_allocator();
     // engine-internal parallelism off: one request per worker thread
-    typhoon_asr_edge::pool::init(1); // one request = one worker thread, the engine itself runs serially
+    typhoon_asr::pool::init(1); // one request = one worker thread, the engine itself runs serially
     rayon::ThreadPoolBuilder::new().num_threads(1).build_global().ok();
     let mut specs = args.models.clone();
     if let Some(dir) = &args.models_dir {
@@ -1187,7 +1187,7 @@ async fn main() -> Result<()> {
         let r = rx.clone();
         std::thread::Builder::new().name(format!("asr-worker-{i}")).spawn(move || {
             if std::env::var("TYPHOON_PIN").is_ok() {
-                typhoon_asr_edge::pool::pin_thread(i);
+                typhoon_asr::pool::pin_thread(i);
             }
             worker_loop(r, workers, max_batch, max_seconds)
         })?;

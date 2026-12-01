@@ -2,11 +2,13 @@
 
 ## 0.1.1
 
-- The command line and the server are one package, `typhoon-asr` (`engine/crates/typhoon-asr`),
-  so that one `cargo install` gives both programs; as a dependency the package is the engine's
-  library, `typhoon-asr-edge`, re-exported. The programs, their names and their flags are
-  unchanged. In the source tree the crates `typhoon-asr-edge-cli` and `typhoon-asr-edge-server`
-  are gone: a build of one of them is now `cargo build -p typhoon-asr`.
+- The engine is one package, `typhoon-asr` (`engine/crates/typhoon-asr`): the library and, behind
+  the default features `cli` and `server`, the two programs. One `cargo install typhoon-asr`
+  gives `typhoon-asr-edge` and `typhoon-asr-edge-server`; a project that wants the library alone
+  depends on it with `default-features = false`. The programs, their names and their flags are
+  unchanged. What changes for code: the library is `typhoon_asr` (it was `typhoon_asr_edge`), the
+  crates `typhoon-asr-edge`, `typhoon-asr-edge-cli` and `typhoon-asr-edge-server` are gone from
+  the source tree, and a build of one program is `cargo build -p typhoon-asr --bin <name>`.
 - docs/performance.md keeps the comparison with NeMo 2.4.0 and PyTorch 2.8.0 in a section of its
   own, beside the numbers of NeMo 3.0.0.
 

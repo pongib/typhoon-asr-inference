@@ -228,16 +228,17 @@ found: [docs/deployment.md](docs/deployment.md).
 
 ## As a library
 
-The command line and the server are thin layers over one crate. In another Rust project:
+The command line and the server are thin layers over the library of the same package. In another
+Rust project, with the two programs' own dependencies left out:
 
 ```toml
 [dependencies]
-typhoon-asr-edge = { git = "https://github.com/pongib/typhoon-asr-inference" }
+typhoon-asr = { git = "https://github.com/pongib/typhoon-asr-inference", default-features = false }
 ```
 
 ```rust
 use std::path::Path;
-use typhoon_asr_edge::{read_wav_16k, Model};
+use typhoon_asr::{read_wav_16k, Model};
 
 let model = Model::load(Path::new("models/typhoon-asr-realtime"))?;
 let samples = read_wav_16k(Path::new("clip.wav"))?; // or any mono f32 samples at 16 kHz
@@ -245,7 +246,7 @@ let transcript = model.transcribe(&samples)?;
 println!("{}", transcript.text); // also: tokens, frames, timing
 ```
 
-[`examples/transcribe.rs`](engine/crates/typhoon-asr-edge/examples/transcribe.rs) is the complete
+[`examples/transcribe.rs`](engine/crates/typhoon-asr/examples/transcribe.rs) is the complete
 program, with the allocator and thread-pool set-up a binary should do
 (`cargo run --release --example transcribe -- ../models/typhoon-asr-realtime clip.wav` from
 `engine/`). A `Model` is loaded once and shared between threads. The engine's own thread pool
@@ -333,11 +334,10 @@ The short version, with the long one in [docs/architecture.md](docs/architecture
 <summary><b>Repository layout</b></summary>
 
 - [`engine/`](engine): the Rust workspace
-  - [`crates/typhoon-asr-edge`](engine/crates/typhoon-asr-edge): the library (front end, encoder,
-    decoders, keyword boosting, kernels)
-  - [`crates/typhoon-asr`](engine/crates/typhoon-asr): the package of the two programs — the
-    `typhoon-asr-edge` command (`transcribe`, `bench`, `batch`, `stream`, `spot`, `verify`) and
-    `typhoon-asr-edge-server`, the HTTP and WebSocket server, with its test page
+  - [`crates/typhoon-asr`](engine/crates/typhoon-asr): the one package — the library (front end,
+    encoder, decoders, keyword boosting, kernels) in `src/`, and in `src/bin/` the two programs:
+    the `typhoon-asr-edge` command (`transcribe`, `bench`, `batch`, `stream`, `spot`, `verify`)
+    and `typhoon-asr-edge-server`, the HTTP and WebSocket server, with its test page
   - [`tools/`](engine/tools): `export_weights.py`, `dump_reference.py`, the load test, clients,
     keyword tools
   - [`deploy/`](engine/deploy): the Dockerfile, the Helm chart and plain Kubernetes manifests

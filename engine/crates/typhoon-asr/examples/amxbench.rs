@@ -1,16 +1,16 @@
 //! Micro-benchmark for the bf16 AMX linear kernel vs the f32 gemm crate.
-//!   amxbench [threads]
+//!   cargo run --release --example amxbench -- [threads]
 use std::time::Instant;
-use typhoon_asr_edge::amx::{amx_available, linear_bf16, PackedBf16};
-use typhoon_asr_edge::tensor::{Linear, Mat};
+use typhoon_asr::amx::{amx_available, linear_bf16, PackedBf16};
+use typhoon_asr::tensor::{Linear, Mat};
 
 // every allocation of 1 KB or more on a cache-line boundary (see `aligned`)
 #[global_allocator]
-static GLOBAL: typhoon_asr_edge::aligned::AlignedAlloc = typhoon_asr_edge::aligned::AlignedAlloc;
+static GLOBAL: typhoon_asr::aligned::AlignedAlloc = typhoon_asr::aligned::AlignedAlloc;
 
 fn sgemm_bench() {
-    use typhoon_asr_edge::sgemm::gemm_bk;
-    use typhoon_asr_edge::tensor::gemm_f32_st;
+    use typhoon_asr::sgemm::gemm_bk;
+    use typhoon_asr::tensor::gemm_f32_st;
     for &(m, n, k, b_rs) in &[(95usize, 95usize, 64usize, 95usize), (24, 118, 64, 189), (95, 64, 95, 1536), (192, 192, 64, 192), (192, 64, 192, 1536)] {
         let a: Vec<f32> = (0..m * k).map(|i| ((i * 31) % 17) as f32 * 0.1 - 0.8).collect();
         let bm: Vec<f32> = (0..k * b_rs).map(|i| ((i * 13) % 11) as f32 * 0.2 - 1.0).collect();
@@ -134,7 +134,7 @@ fn gemm_stream_bench() {
 /// `ROWS_MB` in total, default 240), and the nanoseconds per k-step of the block kernel.
 #[cfg(target_arch = "x86_64")]
 fn rows_bench() {
-    use typhoon_asr_edge::amx::{linear_bf16_act, Act};
+    use typhoon_asr::amx::{linear_bf16_act, Act};
     let total_mb: usize = std::env::var("ROWS_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(240);
     let ms: Vec<usize> = std::env::var("ROWS_M").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_else(|| vec![46, 92, 184, 368]);
     for &(k, n, act, name) in &[
@@ -175,26 +175,26 @@ fn rows_bench() {
 }
 
 fn main() {
-    typhoon_asr_edge::tune_allocator();
+    typhoon_asr::tune_allocator();
     let threads: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(1);
-    typhoon_asr_edge::pool::init(threads);
+    typhoon_asr::pool::init(threads);
     rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok();
     println!("threads {threads}, amx {}", amx_available());
     #[cfg(target_arch = "x86_64")]
     if amx_available() {
-        let tdp = typhoon_asr_edge::amx::tmul_bench(200000);
-        let ld = typhoon_asr_edge::amx::tileload_bench(200000);
-        let ks = typhoon_asr_edge::amx::kstep_bench(100000);
-        let (same, t1) = typhoon_asr_edge::amx::tileload_bench2(200000);
+        let tdp = typhoon_asr::amx::tmul_bench(200000);
+        let ld = typhoon_asr::amx::tileload_bench(200000);
+        let ks = typhoon_asr::amx::kstep_bench(100000);
+        let (same, t1) = typhoon_asr::amx::tileload_bench2(200000);
         println!("tmul: {tdp:.1} ns per TDPBF16PS (operands in tiles) = {:.0} GFLOPS; tileloadd: {ld:.1} ns per 1 KB tile from L1 (same dest {same:.1}, tileloaddt1 {t1:.1}); k-step (4 loads + 4 TDPs, L1): {ks:.1} ns", 2.0 * 16.0 * 16.0 * 32.0 / tdp);
         for off in [0usize, 16, 32, 48] {
-            let (ld, ks) = typhoon_asr_edge::amx::align_bench(200000, off);
+            let (ld, ks) = typhoon_asr::amx::align_bench(200000, off);
             println!("alignment +{off:2} B: tileloadd {ld:.1} ns, k-step {ks:.1} ns");
         }
         {
             // bf16 matvec (decoder LSTM shape) with the weight at a 64-byte boundary vs 16 B past it
             let (n, k) = (2560usize, 640usize);
-            let buf: Vec<u16> = (0..n * k + 64).map(|i| typhoon_asr_edge::amx::f32_to_bf16(((i * 104729) % 89) as f32 / 89.0 - 0.5)).collect();
+            let buf: Vec<u16> = (0..n * k + 64).map(|i| typhoon_asr::amx::f32_to_bf16(((i * 104729) % 89) as f32 / 89.0 - 0.5)).collect();
             let x: Vec<f32> = (0..k).map(|i| ((i * 7919) % 97) as f32 / 97.0 - 0.5).collect();
             let mut y = vec![0f32; n];
             let base = ((buf.as_ptr() as usize + 63) & !63) - buf.as_ptr() as usize;
@@ -202,16 +202,16 @@ fn main() {
                 let w = &buf[(base + off) / 2..(base + off) / 2 + n * k];
                 for rows in [16usize, 2560] {
                     let iters = if rows == 16 { 20000 } else { 300 };
-                    for _ in 0..10 { typhoon_asr_edge::amx::matvec_bf16(&w[..rows * k], rows, k, &x, None, &mut y[..rows]); }
+                    for _ in 0..10 { typhoon_asr::amx::matvec_bf16(&w[..rows * k], rows, k, &x, None, &mut y[..rows]); }
                     let t = Instant::now();
-                    for _ in 0..iters { typhoon_asr_edge::amx::matvec_bf16(&w[..rows * k], rows, k, &x, None, &mut y[..rows]); }
+                    for _ in 0..iters { typhoon_asr::amx::matvec_bf16(&w[..rows * k], rows, k, &x, None, &mut y[..rows]); }
                     let us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
                     println!("matvec bf16 {rows:4} x {k} weight +{off:2} B: {us:8.2} us  ({:.1} MAC/cycle at 2.7 GHz)", (rows * k) as f64 / (us * 2700.0));
                 }
             }
         }
         for k in [256usize, 640, 1024] {
-            let ns = typhoon_asr_edge::amx::block_bench(k, 20000);
+            let ns = typhoon_asr::amx::block_bench(k, 20000);
             println!("block 32x32xK={k}: {ns:.0} ns/block = {:.0} GFLOPS (L1-resident floor)", 2.0 * 32.0 * 32.0 * k as f64 / ns);
         }
     }
@@ -312,7 +312,7 @@ fn dec_bench() {
         for _ in 0..iters { f(); }
         t.elapsed().as_secs_f64() * 1e6 / iters as f64
     };
-    println!("dec_threads {}", typhoon_asr_edge::pool::dec_threads());
+    println!("dec_threads {}", typhoon_asr::pool::dec_threads());
     for m in [1usize, 4, 8, 12, 16, 20, 24, 32] {
         let x = Mat::from_vec(m, 640, (0..m * 640).map(|i| ((i * 7919) % 97) as f32 / 97.0 - 0.5).collect());
         let mut y = Mat::zeros(m, 2054);

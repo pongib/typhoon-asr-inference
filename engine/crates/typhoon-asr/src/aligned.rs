@@ -109,7 +109,7 @@ pub struct Aligned64<T>(pub T);
 ///
 /// ```ignore
 /// #[global_allocator]
-/// static GLOBAL: typhoon_asr_edge::aligned::AlignedAlloc = typhoon_asr_edge::aligned::AlignedAlloc;
+/// static GLOBAL: typhoon_asr::aligned::AlignedAlloc = typhoon_asr::aligned::AlignedAlloc;
 /// ```
 pub struct AlignedAlloc;
 

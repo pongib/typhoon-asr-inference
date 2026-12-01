@@ -1535,22 +1535,6 @@ dependencies = [
  "crossbeam-channel",
  "flate2",
  "futures-util",
- "hound",
- "rand",
- "rayon",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "tower-http",
- "typhoon-asr-edge",
-]
-
-[[package]]
-name = "typhoon-asr-edge"
-version = "0.1.1"
-dependencies = [
- "anyhow",
  "gemm",
  "hound",
  "libc",
@@ -1562,6 +1546,9 @@ dependencies = [
  "safetensors",
  "serde",
  "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tower-http",
  "unicode-normalization",
 ]
 

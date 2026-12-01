@@ -32,8 +32,16 @@ typhoon-asr-edge-server --models-dir models --workers 4
 measured with a build for the machine itself: `RUSTFLAGS="-C target-cpu=native" cargo install
 typhoon-asr --locked`.
 
-As a dependency, `typhoon-asr` is the engine's library ([`typhoon-asr-edge`](https://crates.io/crates/typhoon-asr-edge))
-re-exported:
+## As a library
+
+The same package is the engine's library. A project that only wants the library turns the
+default features off and leaves out what the two programs need (an argument parser, an HTTP
+stack):
+
+```toml
+[dependencies]
+typhoon-asr = { version = "0.1", default-features = false }
+```
 
 ```rust
 use std::path::Path;
@@ -41,8 +49,14 @@ use typhoon_asr::{read_wav_16k, Model};
 
 let model = Model::load(Path::new("models/typhoon-asr-realtime"))?;
 let samples = read_wav_16k(Path::new("clip.wav"))?; // or any mono f32 samples at 16 kHz
-println!("{}", model.transcribe(&samples)?.text);
+let transcript = model.transcribe(&samples)?;
+println!("{}", transcript.text); // also: tokens, frames, timing
 ```
+
+| feature | default | what it adds |
+|---|---|---|
+| `cli` | on | the `typhoon-asr-edge` program |
+| `server` | on | the `typhoon-asr-edge-server` program |
 
 Models, benchmarks, the server's API, keyword boosting and how the engine is checked against NeMo:
 [github.com/pongib/typhoon-asr-inference](https://github.com/pongib/typhoon-asr-inference).

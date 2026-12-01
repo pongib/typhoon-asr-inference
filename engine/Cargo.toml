@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/typhoon-asr-edge", "crates/typhoon-asr"]
+members = ["crates/typhoon-asr"]
 resolver = "2"
 
 [workspace.package]

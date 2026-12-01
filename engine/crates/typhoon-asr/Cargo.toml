@@ -5,38 +5,60 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Thai speech recognition on plain CPUs: the command line and the server of the Typhoon ASR inference engine, and its library"
+description = "Thai speech recognition on plain CPUs: a from-scratch inference engine for the Typhoon ASR FastConformer models, with its command line and its server"
 readme = "README.md"
 keywords = ["speech-recognition", "asr", "thai", "fastconformer", "inference"]
 categories = ["multimedia::audio", "command-line-utilities", "science"]
 
-# `cargo install typhoon-asr` installs the two programs; as a dependency the package is the engine's
-# library under one more name (src/lib.rs re-exports typhoon-asr-edge).
+# One package: the engine's library (src/lib.rs) and the two programs built on it. `cargo install
+# typhoon-asr` installs the programs; a project that only wants the library turns the default
+# features off and leaves out what the programs need (an argument parser, an HTTP stack).
+
+[features]
+default = ["cli", "server"]
+# the `typhoon-asr-edge` command
+cli = ["dep:clap", "dep:flate2"]
+# `typhoon-asr-edge-server`
+server = ["dep:clap", "clap/env", "dep:axum", "dep:tokio", "dep:tower-http", "dep:crossbeam-channel", "dep:rand"]
 
 [[bin]]
 name = "typhoon-asr-edge"
 path = "src/bin/typhoon-asr-edge.rs"
+required-features = ["cli"]
 
 [[bin]]
 name = "typhoon-asr-edge-server"
 path = "src/bin/typhoon-asr-edge-server/main.rs"
+required-features = ["server"]
+
+[[test]]
+name = "stream_sessions"
+required-features = ["server"]
 
 [dependencies]
-typhoon-asr-edge = { version = "0.1.1", path = "../typhoon-asr-edge" }
 anyhow = "1"
-axum = { version = "0.7", features = ["multipart", "ws"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "process", "io-util", "time"] }
-clap = { version = "4", features = ["derive", "env"] }
+gemm = "0.19"
+rayon = "1"
+realfft = "3"
+num-complex = "0.4"
+safetensors = "0.8"
+memmap2 = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hound = "3"
-crossbeam-channel = "0.5"
-rayon = "1"
-tower-http = { version = "0.5", features = ["cors", "fs"] }
-rand = "0.8"
-flate2 = "1"
+libc = "0.2"
+unicode-normalization = "0.1"
+# the programs
+clap = { version = "4", features = ["derive"], optional = true }
+flate2 = { version = "1", optional = true }
+axum = { version = "0.7", features = ["multipart", "ws"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "process", "io-util", "time"], optional = true }
+tower-http = { version = "0.5", features = ["cors", "fs"], optional = true }
+crossbeam-channel = { version = "0.5", optional = true }
+rand = { version = "0.8", optional = true }
 
 [dev-dependencies]
+rand = "0.8"
 # the streaming endpoint is tested through a WebSocket client (the crate axum's own sockets are built on)
 tokio-tungstenite = "0.24"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

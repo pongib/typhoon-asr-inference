@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use typhoon_asr_edge::kws::{splice, Keyword, KeywordSpotter, ScoreMode};
-use typhoon_asr_edge::tensor::Mat;
-use typhoon_asr_edge::{parse_list, read_wav_16k, Boost, Entry, Head, Model};
+use typhoon_asr::kws::{splice, Keyword, KeywordSpotter, ScoreMode};
+use typhoon_asr::tensor::Mat;
+use typhoon_asr::{parse_list, read_wav_16k, Boost, Entry, Head, Model};
 
 // every allocation of 1 KB or more on a cache-line boundary (see `aligned`)
 #[global_allocator]
-static GLOBAL: typhoon_asr_edge::aligned::AlignedAlloc = typhoon_asr_edge::aligned::AlignedAlloc;
+static GLOBAL: typhoon_asr::aligned::AlignedAlloc = typhoon_asr::aligned::AlignedAlloc;
 
 #[derive(Parser)]
 #[command(name = "typhoon-asr-edge", about = "CPU inference engine for the Typhoon ASR FastConformer models: RNN-T, TDT and CTC heads (Rust)")]
@@ -232,13 +232,13 @@ struct ManifestRow {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(b) = &cli.beam {
-        if typhoon_asr_edge::decoder::BeamCfg::parse(b).is_none() {
+        if typhoon_asr::decoder::BeamCfg::parse(b).is_none() {
             return Err(anyhow!("--beam takes N[,margin[,ctc_weight[,prune[,dur_margin]]]]"));
         }
         std::env::set_var("TYPHOON_BEAM", b); // read by Model::load (every subcommand loads through it)
     }
     if let Some(p) = &cli.patch {
-        if typhoon_asr_edge::patch::PatchCfg::parse(p).is_none() && !matches!(p.as_str(), "0" | "off" | "none") {
+        if typhoon_asr::patch::PatchCfg::parse(p).is_none() && !matches!(p.as_str(), "0" | "off" | "none") {
             return Err(anyhow!("--patch takes off | margin[,dur_margin[,prune[,horizon[,max_alts[,ctc_weight[,theta[,depth[,script_margin[,script_horizon[,script_prune[,script_alts]]]]]]]]]]]"));
         }
         std::env::set_var("TYPHOON_PATCH", p);
@@ -263,8 +263,8 @@ fn main() -> Result<()> {
         }
         std::env::set_var("TYPHOON_ATT_CONTEXT", c); // read when a model is loaded
     }
-    typhoon_asr_edge::tune_allocator();
-    let threads = typhoon_asr_edge::pool::init(if cli.threads > 0 { cli.threads } else { typhoon_asr_edge::pool::default_threads() });
+    typhoon_asr::tune_allocator();
+    let threads = typhoon_asr::pool::init(if cli.threads > 0 { cli.threads } else { typhoon_asr::pool::default_threads() });
     rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok(); // only the f32 fallback GEMM uses rayon
     match cli.cmd {
         Cmd::Transcribe { model, head, keywords, tau, files } => {
@@ -279,10 +279,10 @@ fn main() -> Result<()> {
             for f in files {
                 let samples = read_wav_16k(&f)?;
                 let tr = m.transcribe_full(&samples, head, boost)?;
-                typhoon_asr_edge::profile::report();
+                typhoon_asr::profile::report();
                 #[cfg(target_arch = "x86_64")]
                 {
-                    let (b, ns) = typhoon_asr_edge::amx::take_sweep_stats();
+                    let (b, ns) = typhoon_asr::amx::take_sweep_stats();
                     if ns > 0 {
                         eprintln!("weight sweep: {:.1} MB in {:.2} ms = {:.1} GB/s", b as f64 / 1e6, ns as f64 / 1e6, b as f64 / ns as f64);
                     }
@@ -484,10 +484,10 @@ fn spot_verified(model: &Path, manifest: &Path, lists: &Path, conditions: &str, 
         }
         if let Some(a) = &o.aliases {
             bo.cfg.aliases = match a.as_str() {
-                "none" => typhoon_asr_edge::pipeline::AliasMode::None,
-                "rule" => typhoon_asr_edge::pipeline::AliasMode::Rule,
-                "nn" => typhoon_asr_edge::pipeline::AliasMode::Nn,
-                "nn-rule" | "nn+rule" => typhoon_asr_edge::pipeline::AliasMode::NnRule,
+                "none" => typhoon_asr::pipeline::AliasMode::None,
+                "rule" => typhoon_asr::pipeline::AliasMode::Rule,
+                "nn" => typhoon_asr::pipeline::AliasMode::Nn,
+                "nn-rule" | "nn+rule" => typhoon_asr::pipeline::AliasMode::NnRule,
                 _ => return Err(anyhow!("--aliases none | rule | nn | nn-rule")),
             };
         }
@@ -559,14 +559,14 @@ fn spot_verified(model: &Path, manifest: &Path, lists: &Path, conditions: &str, 
                     // to the reference — the label the verifier is fitted on
                     let ref_chars: Vec<char> = r.text.chars().filter(|c| !c.is_whitespace()).collect();
                     let base_chars: Vec<char> = m.tokenizer.decode(&base_dec.tokens).chars().filter(|c| !c.is_whitespace()).collect();
-                    let base_err = typhoon_asr_edge::transplant::edit_distance(&ref_chars, &base_chars);
+                    let base_err = typhoon_asr::transplant::edit_distance(&ref_chars, &base_chars);
                     for cd in &res.candidates {
                         if cd.evidence.is_some() {
                             n_cands += 1;
                         }
                         let helps = cd.edited.as_ref().map(|e| {
                             let ec: Vec<char> = e.chars().filter(|c| !c.is_whitespace()).collect();
-                            let err = typhoon_asr_edge::transplant::edit_distance(&ref_chars, &ec);
+                            let err = typhoon_asr::transplant::edit_distance(&ref_chars, &ec);
                             (err as i64) - (base_err as i64)
                         });
                         writeln!(d, "{}", serde_json::json!({
@@ -610,7 +610,7 @@ fn spot_verified(model: &Path, manifest: &Path, lists: &Path, conditions: &str, 
         d.flush()?;
     }
     eprintln!("wrote {} lines ({} hits, {} gated candidates dumped, {} (utt,condition) pairs without a list) to {} in {:.0} s; keyword work {:.2} ms per list request", n_lines, n_hits, n_cands, n_skipped, out.display(), t0.elapsed().as_secs_f64(), kws_ms / n_req.max(1) as f64);
-    typhoon_asr_edge::profile::report();
+    typhoon_asr::profile::report();
     if check {
         eprintln!("check: {} of {} lines identical through Model::transcribe_full", n_checked - n_diff, n_checked);
         if n_diff > 0 {
@@ -678,7 +678,7 @@ fn bench(model: &Path, manifest: &Path, head: Head, limit: Option<usize>, warmup
             if dump_patches {
                 // the greedy tokens: undo the applied patches (their positions are in the greedy
                 // sequence; walking left to right keeps track of the length changes)
-                let mut applied: Vec<&typhoon_asr_edge::patch::Patch> = tr.patches.iter().filter(|p| p.applied).collect();
+                let mut applied: Vec<&typhoon_asr::patch::Patch> = tr.patches.iter().filter(|p| p.applied).collect();
                 applied.sort_by_key(|p| p.start);
                 let mut base = Vec::with_capacity(tr.tokens.len());
                 let (mut pos, mut off) = (0usize, 0isize);
@@ -704,13 +704,13 @@ fn bench(model: &Path, manifest: &Path, head: Head, limit: Option<usize>, warmup
         utts.push(u);
     }
     let wall = wall0.elapsed().as_secs_f64();
-    typhoon_asr_edge::profile::report(); // TYPHOON_PROFILE=1: per-op time summed over the manifest
+    typhoon_asr::profile::report(); // TYPHOON_PROFILE=1: per-op time summed over the manifest
     let mean = lat.iter().sum::<f64>() / lat.len() as f64;
     let summary = serde_json::json!({
         "engine": "typhoon-asr-rust", "backend": m.backend(), "head": head.to_string(), "mode": "latency",
         "model": model.file_name().map(|n| n.to_string_lossy().to_string()), "model_info": m.info(),
         "manifest": manifest, "n_utts": rows.len(),
-        "threads": typhoon_asr_edge::pool::threads(), "model_load_s": load_ms / 1000.0,
+        "threads": typhoon_asr::pool::threads(), "model_load_s": load_ms / 1000.0,
         "audio_seconds": audio_total, "wall_seconds": wall, "rtfx": audio_total / wall,
         "latency_s": {"n": lat.len(), "mean": mean, "p50": pct(&lat, 50.0), "p90": pct(&lat, 90.0),
                       "p95": pct(&lat, 95.0), "p99": pct(&lat, 99.0),
@@ -809,7 +809,7 @@ fn stream_sim(model: &Path, manifest: &Path, limit: Option<usize>, packet_ms: us
         let mut step_ms: Vec<f64> = Vec::new();
         let mut events = Vec::new();
         let (text, frames, tokens, steps_json) = if cache {
-            let mut s = typhoon_asr_edge::StreamSession::with_polish(&m, polish)?;
+            let mut s = typhoon_asr::StreamSession::with_polish(&m, polish)?;
             let mut pos = 0;
             while pos < samples.len() {
                 let end = (pos + packet).min(samples.len());
@@ -910,7 +910,7 @@ fn stream_sim(model: &Path, manifest: &Path, limit: Option<usize>, packet_ms: us
     let summary = serde_json::json!({
         "engine": "typhoon-asr-rust", "backend": m.backend(), "mode": mode, "final": if cache { if polish { "polish" } else { "stream" } } else { "redecode" }, "packet_ms": packet_ms, "every_ms": if cache { serde_json::Value::Null } else { serde_json::json!(every_ms) },
         "model": model.file_name().map(|n| n.to_string_lossy().to_string()), "model_info": m.info(), "stream_cfg": m.stream_cfg(),
-        "manifest": manifest, "n_utts": n, "threads": typhoon_asr_edge::pool::threads(), "audio_seconds": audio_total,
+        "manifest": manifest, "n_utts": n, "threads": typhoon_asr::pool::threads(), "audio_seconds": audio_total,
         "same_as_one_shot": n_same, "token_delay_s": {"mean": mean(&all_delay), "p50": pct(&all_delay, 50.0), "p90": pct(&all_delay, 90.0), "max": all_delay.iter().cloned().fold(f64::NEG_INFINITY, f64::max)},
         "lag_s": {"mean": mean(&all_lag), "p50": pct(&all_lag, 50.0), "p90": pct(&all_lag, 90.0)},
         "step_ms": {"mean": mean(&all_step_ms), "p50": pct(&all_step_ms, 50.0), "p90": pct(&all_step_ms, 90.0), "p99": pct(&all_step_ms, 99.0), "max": all_step_ms.iter().cloned().fold(f64::NEG_INFINITY, f64::max)},
@@ -960,7 +960,7 @@ fn stream_capacity(m: &mut Model, rows: &[ManifestRow], packet_ms: usize, mode: 
                             continue;
                         }
                         if cache {
-                            let mut ses = typhoon_asr_edge::StreamSession::new(m)?;
+                            let mut ses = typhoon_asr::StreamSession::new(m)?;
                             let mut pos = 0;
                             while pos < s.len() {
                                 let end = (pos + packet).min(s.len());
@@ -988,7 +988,7 @@ fn stream_capacity(m: &mut Model, rows: &[ManifestRow], packet_ms: usize, mode: 
     let wall = t0.elapsed().as_secs_f64();
     let all: Vec<f64> = step_ms.into_iter().flatten().collect();
     let summary = serde_json::json!({
-        "mode": mode, "concurrency": concurrency, "threads_per_stream": typhoon_asr_edge::pool::threads(), "n_utts": rows.len(),
+        "mode": mode, "concurrency": concurrency, "threads_per_stream": typhoon_asr::pool::threads(), "n_utts": rows.len(),
         "audio_seconds": audio_total, "wall_seconds": wall, "audio_per_wall": audio_total / wall,
         "step_ms": {"mean": mean(&all), "p50": pct(&all, 50.0), "p90": pct(&all, 90.0), "p99": pct(&all, 99.0)},
         "backend": m.backend(),
@@ -1005,7 +1005,7 @@ fn stream_capacity(m: &mut Model, rows: &[ManifestRow], packet_ms: usize, mode: 
 /// (the chunk one at a time, then the same chunk as a batch), so whatever else slows the machine
 /// during the run slows both.
 fn batch_check(model: &Path, manifest: &Path, limit: Option<usize>, sizes: &[usize], out: Option<&Path>) -> Result<()> {
-    use typhoon_asr_edge::tensor::Mat;
+    use typhoon_asr::tensor::Mat;
     let m = Model::load(model)?;
     let mut rows = read_manifest(manifest)?;
     if let Some(l) = limit {
@@ -1017,7 +1017,7 @@ fn batch_check(model: &Path, manifest: &Path, limit: Option<usize>, sizes: &[usi
     for s in audio.iter().take(3) {
         m.transcribe(s)?;
     }
-    let prof = typhoon_asr_edge::profile::enabled();
+    let prof = typhoon_asr::profile::enabled();
     let mut batched = Vec::new();
     for &b in sizes {
         let (mut same, mut diff) = (0usize, 0usize);
@@ -1057,7 +1057,7 @@ fn batch_check(model: &Path, manifest: &Path, limit: Option<usize>, sizes: &[usi
         let batch_total: f64 = batch_ms.iter().sum();
         if prof {
             eprintln!("### batch {b} (one at a time and batched together), {} utterances", audio.len());
-            typhoon_asr_edge::profile::report();
+            typhoon_asr::profile::report();
         }
         // the encoder output bit for bit (not timed)
         let (mut enc_same, mut enc_diff, mut max_abs) = (0usize, 0usize, 0.0f32);
@@ -1077,7 +1077,7 @@ fn batch_check(model: &Path, manifest: &Path, limit: Option<usize>, sizes: &[usi
             }
         }
         if prof {
-            typhoon_asr_edge::profile::report(); // the comparison pass: not part of the timing
+            typhoon_asr::profile::report(); // the comparison pass: not part of the timing
         }
         let r = serde_json::json!({
             "batch": b,
@@ -1099,7 +1099,7 @@ fn batch_check(model: &Path, manifest: &Path, limit: Option<usize>, sizes: &[usi
     let summary = serde_json::json!({
         "engine": "typhoon-asr-rust", "backend": m.backend(), "mode": "batch",
         "model": model.file_name().map(|n| n.to_string_lossy().to_string()),
-        "manifest": manifest, "n_utts": rows.len(), "audio_seconds": audio_s, "threads": typhoon_asr_edge::pool::threads(),
+        "manifest": manifest, "n_utts": rows.len(), "audio_seconds": audio_s, "threads": typhoon_asr::pool::threads(),
         "sizes": batched,
     });
     println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -1199,7 +1199,7 @@ fn verify(model: &Path, ref_dir: &Path) -> Result<()> {
         println!("  enc frames: got {} want {}", pre.rows, meta.pre_encode[0]);
         diff_report("pre_encode", &pre.data, &read_f32(&d.join("pre_encode.f32"))?);
         diff_report("xscaled", &scaled.data, &read_f32(&d.join("xscaled.f32"))?);
-        let pe = typhoon_asr_edge::encoder::rel_pos_emb(pre.rows, m.encoder.d_model);
+        let pe = typhoon_asr::encoder::rel_pos_emb(pre.rows, m.encoder.d_model);
         assert_eq!(meta.pos_emb[0], 2 * pre.rows - 1);
         diff_report("pos_emb", &pe.data, &read_f32(&d.join("pos_emb.f32"))?);
         diff_report("layer0", &l0.data, &read_f32(&d.join("layer0.f32"))?);

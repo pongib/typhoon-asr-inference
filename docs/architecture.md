@@ -56,7 +56,7 @@ about touching each weight once and wasting nothing around the kernel.
 
   ```rust
   #[global_allocator]
-  static GLOBAL: typhoon_asr_edge::aligned::AlignedAlloc = typhoon_asr_edge::aligned::AlignedAlloc;
+  static GLOBAL: typhoon_asr::aligned::AlignedAlloc = typhoon_asr::aligned::AlignedAlloc;
   ```
 
 - **The epilogue in AVX-512.** After each 32×32 block come the bias, the activation and the copy
@@ -202,7 +202,7 @@ look-ahead of a multi-context streaming checkpoint, [models.md](models.md)) and 
 ## Code map
 
 ```
-engine/crates/typhoon-asr-edge/src
+engine/crates/typhoon-asr/src         the library (`typhoon_asr`)
   model.rs        load a model directory, transcribe / transcribe_batch / transcribe_boosted
   features.rs     log-mel front end, incremental MelStream
   subsampling.rs  8x depthwise-striding subsampling (offline and causal)
@@ -220,8 +220,7 @@ engine/crates/typhoon-asr-edge/src
   kwspot.rs  pipeline.rs  verify.rs  score.rs  xsim.rs  transplant.rs  translit.rs  translit_nn.rs
                   the verified keyword pipeline
   weights.rs  profile.rs              safetensors loading, the opt-in profiler
-engine/crates/typhoon-asr              the package of the two programs
-  src/bin/typhoon-asr-edge.rs          the command line
-  src/bin/typhoon-asr-edge-server/     HTTP / WebSocket server (main.rs, stream.rs, index.html)
-  src/lib.rs                           the library above, re-exported under the package's name
+engine/crates/typhoon-asr/src/bin     the two programs of the package (features `cli`, `server`)
+  typhoon-asr-edge.rs                  the command line
+  typhoon-asr-edge-server/             HTTP / WebSocket server (main.rs, stream.rs, index.html)
 ```

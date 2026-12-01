@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{make_boost, AppState, Job, JobBoost, JobInput, LoadedModel, TranscribeResponse};
-use typhoon_asr_edge::StreamSession;
+use typhoon_asr::StreamSession;
 
 const SR: usize = 16000;
 const FRAME: usize = 320; // 20 ms VAD frame
