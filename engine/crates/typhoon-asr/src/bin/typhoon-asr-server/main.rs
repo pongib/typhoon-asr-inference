@@ -1,8 +1,8 @@
 //! HTTP transcription server.
 //!
-//!   typhoon-asr-edge-server --model typhoon-asr-realtime=/models/typhoon-asr-realtime \
+//!   typhoon-asr-server --model typhoon-asr-realtime=/models/typhoon-asr-realtime \
 //!                           --model typhoon-isan-asr-realtime=/models/typhoon-isan-asr-realtime --workers 8
-//!   typhoon-asr-edge-server --models-dir /models --workers 8      (every model directory under /models)
+//!   typhoon-asr-server --models-dir /models --workers 8      (every model directory under /models)
 //!
 //!   POST /v1/transcribe[?model=NAME]   body: 16 kHz mono PCM16 wav (Content-Type audio/wav or octet-stream)
 //!                                      or multipart/form-data with `file` (+ optional `model`) fields;

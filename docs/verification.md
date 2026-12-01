@@ -7,14 +7,14 @@ change to it is held to the previous build.
 ## 1. Tensor by tensor against NeMo
 
 `engine/tools/dump_reference.py` runs a few utterances through NeMo and writes what NeMo computed
-at every stage; `typhoon-asr-edge verify` runs the same audio through the engine and compares.
+at every stage; `typhoon-asr verify` runs the same audio through the engine and compares.
 
 ```bash
 # an environment with NeMo, e.g.  pip install "nemo_toolkit[asr]==2.4.0" torch==2.8.0 soundfile
 python engine/tools/dump_reference.py --nemo typhoon-asr-realtime.nemo \
     --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-realtime
 
-engine/target/release/typhoon-asr-edge verify --model models/typhoon-asr-realtime --ref engine_ref/typhoon-asr-realtime
+engine/target/release/typhoon-asr verify --model models/typhoon-asr-realtime --ref engine_ref/typhoon-asr-realtime
 ```
 
 ```
@@ -86,7 +86,7 @@ decoder:
   replaces, and an environment switch that turns the old path back on for A/B timing
   ([architecture.md](architecture.md#environment-switches)).
 
-`typhoon-asr-edge batch` applies the same idea to batching: it transcribes a manifest in batches
+`typhoon-asr batch` applies the same idea to batching: it transcribes a manifest in batches
 and one utterance at a time and compares tokens, frames and the encoder output bit for bit.
 For keyword boosting, `spot --check` runs every (utterance, list) pair through the code path the
 server uses and counts differing lines, and `kws_api_check.py --ref` does it through HTTP.

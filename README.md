@@ -75,12 +75,12 @@ python engine/tools/export_weights.py typhoon-asr-realtime.nemo \
 cd engine && cargo build --release && cd ..
 
 # 3. transcribe 16 kHz mono wav files: one JSON line per file (shortened here)
-engine/target/release/typhoon-asr-edge transcribe \
+engine/target/release/typhoon-asr transcribe \
     --model models/typhoon-asr-realtime clip.wav
 # {"audio_s":4.4,"file":"clip.wav","text":"มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขา",...}
 
 # 4. serve every exported model under models/ (one request per worker thread)
-engine/target/release/typhoon-asr-edge-server --models-dir models --workers 4
+engine/target/release/typhoon-asr-server --models-dir models --workers 4
 curl -s --data-binary @clip.wav localhost:8080/v1/transcribe
 # the OpenAI-shaped endpoint; with ffmpeg installed the server takes mp3, m4a, webm ...
 curl -s -F file=@talk.mp3 -F model=typhoon-asr-realtime \
@@ -214,9 +214,9 @@ with it:
 
 ```bash
 # the image bakes in the exported models under models/
-docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-edge-server:0.1.0 .
+docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-server:0.1.1 .
 helm install asr engine/deploy/helm/typhoon-asr --namespace speech --create-namespace \
-    --set image.repository=REGISTRY/typhoon-asr-edge-server --set image.tag=0.1.0 \
+    --set image.repository=REGISTRY/typhoon-asr-server --set image.tag=0.1.1 \
     --set apiKey.value="$KEY"
 ```
 
@@ -232,8 +232,9 @@ The command line and the server are thin layers over the library of the same pac
 Rust project, with the two programs' own dependencies left out:
 
 ```toml
-[dependencies]
-typhoon-asr = { git = "https://github.com/pongib/typhoon-asr-inference", default-features = false }
+[dependencies.typhoon-asr]
+git = "https://github.com/pongib/typhoon-asr-inference"
+default-features = false
 ```
 
 ```rust
@@ -287,7 +288,7 @@ The engine is developed against NeMo as the reference:
 python engine/tools/dump_reference.py --nemo typhoon-asr-realtime.nemo \
     --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-realtime
 # compare the engine with the dumps, tensor by tensor
-engine/target/release/typhoon-asr-edge verify \
+engine/target/release/typhoon-asr verify \
     --model models/typhoon-asr-realtime --ref engine_ref/typhoon-asr-realtime
 # ... ALL MATCH
 ```
@@ -336,8 +337,8 @@ The short version, with the long one in [docs/architecture.md](docs/architecture
 - [`engine/`](engine): the Rust workspace
   - [`crates/typhoon-asr`](engine/crates/typhoon-asr): the one package — the library (front end,
     encoder, decoders, keyword boosting, kernels) in `src/`, and in `src/bin/` the two programs:
-    the `typhoon-asr-edge` command (`transcribe`, `bench`, `batch`, `stream`, `spot`, `verify`)
-    and `typhoon-asr-edge-server`, the HTTP and WebSocket server, with its test page
+    the `typhoon-asr` command (`transcribe`, `bench`, `batch`, `stream`, `spot`, `verify`)
+    and `typhoon-asr-server`, the HTTP and WebSocket server, with its test page
   - [`tools/`](engine/tools): `export_weights.py`, `dump_reference.py`, the load test, clients,
     keyword tools
   - [`deploy/`](engine/deploy): the Dockerfile, the Helm chart and plain Kubernetes manifests

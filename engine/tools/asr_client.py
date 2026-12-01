@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal client for typhoon-asr-edge-server.
+"""Minimal client for typhoon-asr-server.
 
   python asr_client.py --url https://<host> [--key KEY] clip1.wav clip2.mp3 ...
   python asr_client.py --url http://127.0.0.1:8080 --mic 5      # record 5 s from the default mic

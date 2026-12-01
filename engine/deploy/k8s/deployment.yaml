@@ -1,4 +1,4 @@
-# typhoon-asr-edge-server on Kubernetes: a Secret with the API key, a Deployment and a Service.
+# typhoon-asr-server on Kubernetes: a Secret with the API key, a Deployment and a Service.
 # Change the image reference to wherever you pushed the image (engine/deploy/Dockerfile); with the
 # models baked into the image no volume is needed.
 #
@@ -35,7 +35,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: server
-          image: REGISTRY/typhoon-asr-edge-server:latest
+          image: REGISTRY/typhoon-asr-server:latest
           args:
             - --workers=4               # = the CPUs requested below
             - --drain-delay=20          # keep serving this long after SIGTERM, see docs/deployment.md

@@ -274,7 +274,7 @@ transcript of both sets is the same, also for the streaming checkpoint in each o
 attention contexts (1,570 of 1,570 each). Patch decoding is what a hybrid checkpoint decodes with
 unless `--patch off` is given.
 
-`typhoon-asr-edge-streaming` as a stream (`typhoon-asr-edge stream`: packets of 100 ms, one thread
+`typhoon-asr-edge-streaming` as a stream (`typhoon-asr stream`: packets of 100 ms, one thread
 per stream, fixed log-mel statistics, the greedy tokens as they come):
 
 | | look-ahead 0.96 s (`130,12`, the default) | look-ahead 0.48 s (`70,6`) |
@@ -414,12 +414,12 @@ python baseline/bench_table.py "this machine=out/this-machine"      # the tables
 ```
 
 `bench_table.sh` needs the binary and a shell, nothing else, so it also runs inside the server's
-container image (`BIN=/usr/local/bin/typhoon-asr-edge MODELS=/models DATA=…`).
+container image (`BIN=/usr/local/bin/typhoon-asr MODELS=/models DATA=…`).
 
 The detailed tables, step by step:
 
 ```bash
-BIN=engine/target/release/typhoon-asr-edge
+BIN=engine/target/release/typhoon-asr
 M=models/typhoon-asr-realtime
 
 # accuracy and latency of the engine: per-utterance hypotheses and timings in one JSON
@@ -436,7 +436,7 @@ python baseline/bench_nemo.py --mode mp --nemo typhoon-asr-realtime.nemo \
 python engine/tools/score.py engine_gs2.json --nemo nemo_cer_gs2.json    # both CERs, identical transcripts
 
 # the server under load (loadtest.py needs aiohttp)
-engine/target/release/typhoon-asr-edge-server --model $M --workers 8 --port 8090 &
+engine/target/release/typhoon-asr-server --model $M --workers 8 --port 8090 &
 python engine/tools/loadtest.py --url http://127.0.0.1:8090/v1/transcribe \
     --manifest data/gs2_bench/manifest.jsonl --concurrency 8 --requests 1000 --out load_c8.json
 python engine/tools/loadtest.py --url http://127.0.0.1:8090/v1/transcribe \

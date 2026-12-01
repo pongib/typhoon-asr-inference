@@ -108,9 +108,9 @@ utterance), so export such a checkpoint with fixed per-bin log-mel statistics:
 ```bash
 python engine/tools/export_weights.py my-streaming.nemo models/my-streaming --global-stats stats.pt
 #   stats.pt: a torch file with `mean[80]` and `std[80]` of the unnormalised log-mel
-engine/target/release/typhoon-asr-edge --norm global bench --model models/my-streaming \
+engine/target/release/typhoon-asr --norm global bench --model models/my-streaming \
     --manifest data/gs2_bench/manifest.jsonl
-engine/target/release/typhoon-asr-edge --threads 1 stream --model models/my-streaming \
+engine/target/release/typhoon-asr --threads 1 stream --model models/my-streaming \
     --manifest data/gs2_bench/manifest.jsonl --limit 300
 ```
 
@@ -134,8 +134,8 @@ how far back a frame sees, and how far ahead. A stream advances by one chunk of 
 
 (CER as in [performance.md](performance.md). "As a stream" is greedy decoding with the fixed
 statistics, which is what a stream emits; "offline" is one pass with the chunk mask, per-utterance
-normalisation and patch decoding.) The option is global — `typhoon-asr-edge --att-context 70,6 stream …`,
-`typhoon-asr-edge-server --att-context 70,6`, or the environment variable `TYPHOON_ATT_CONTEXT=70,6`
+normalisation and patch decoding.) The option is global — `typhoon-asr --att-context 70,6 stream …`,
+`typhoon-asr-server --att-context 70,6`, or the environment variable `TYPHOON_ATT_CONTEXT=70,6`
 — and applies to the checkpoints that were trained with that context: a checkpoint with a single
 context is not affected, a multi-context checkpoint without it refuses to load. To change the
 default itself, export with `export_weights.py … --att-context L,R`; `dump_reference.py` and
@@ -143,13 +143,13 @@ default itself, export with `export_weights.py … --att-context L,R`; `dump_ref
 
 ## Checking a checkpoint of your own
 
-1. Export it and run `typhoon-asr-edge transcribe` on a few files.
+1. Export it and run `typhoon-asr transcribe` on a few files.
 2. In an environment with NeMo, dump the reference activations, then compare:
 
    ```bash
    python engine/tools/dump_reference.py --nemo my-model.nemo \
        --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/my-model
-   engine/target/release/typhoon-asr-edge verify --model models/my-model --ref engine_ref/my-model
+   engine/target/release/typhoon-asr verify --model models/my-model --ref engine_ref/my-model
    ```
 
    `verify` prints the largest difference at every stage (mel features, subsampling, positional
@@ -157,7 +157,7 @@ default itself, export with `export_weights.py … --att-context L,R`; `dump_ref
    decoded tokens and their timestamps are NeMo's, and ends with `ALL MATCH` or
    `MISMATCHES FOUND`. Run it once more with `TYPHOON_NO_AMX=1` on an AMX machine to check the f32 path as
    well.
-3. Compare CER over a test set: `typhoon-asr-edge bench --out engine.json`, NeMo with
+3. Compare CER over a test set: `typhoon-asr bench --out engine.json`, NeMo with
    `baseline/bench_nemo.py --mode cer`, and `engine/tools/score.py engine.json --nemo nemo.json`
    for the two side by side with the share of identical transcripts.
 

@@ -1,7 +1,7 @@
 ------------------------------ MODULE Session ------------------------------
 (***************************************************************************)
 (* A streaming session of an offline (full-context) checkpoint (`session`  *)
-(* in engine/crates/typhoon-asr/src/bin/typhoon-asr-edge-server/           *)
+(* in engine/crates/typhoon-asr/src/bin/typhoon-asr-server/           *)
 (* stream.rs).                                                             *)
 (*                                                                         *)
 (* One task per connection.  The VAD splits the audio into segments; a     *)

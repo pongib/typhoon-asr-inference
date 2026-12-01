@@ -1,7 +1,7 @@
-# Build: docker build -f engine/deploy/Dockerfile -t typhoon-asr-edge-server:latest .
+# Build: docker build -f engine/deploy/Dockerfile -t typhoon-asr-server:latest .
 #        bakes in every models/<name>/{model.safetensors,config.json,vocab.json,tokenizer.json}; a subset:
 #        docker build --build-arg MODELS=models_thai ... (a directory holding only the wanted models)
-# Run:   docker run --rm -p 8080:8080 -e TYPHOON_API_KEY=... typhoon-asr-edge-server:latest --workers 4
+# Run:   docker run --rm -p 8080:8080 -e TYPHOON_API_KEY=... typhoon-asr-server:latest --workers 4
 #        models on the host instead of in the image: build with --build-arg MODELS=engine/deploy/no_models
 #        and run with -v /opt/models:/models (every /opt/models/<name>/ with config.json + model.safetensors is served)
 #
@@ -21,7 +21,7 @@ COPY engine/crates ./crates
 ARG TARGET_CPU=sapphirerapids
 ENV RUSTFLAGS="-C target-cpu=${TARGET_CPU}"
 RUN cargo build --release -p typhoon-asr \
-    && strip target/release/typhoon-asr-edge-server target/release/typhoon-asr-edge
+    && strip target/release/typhoon-asr-server target/release/typhoon-asr
 
 # MODELS = directory in the build context whose sub-directories are the models to bake in
 # (default: models/ = every exported model; e.g. --build-arg MODELS=models_thai for a Thai-only image).
@@ -35,10 +35,10 @@ RUN chmod -R a+rX /models
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/typhoon-asr-edge-server /usr/local/bin/typhoon-asr-edge-server
-COPY --from=build /src/target/release/typhoon-asr-edge /usr/local/bin/typhoon-asr-edge
+COPY --from=build /src/target/release/typhoon-asr-server /usr/local/bin/typhoon-asr-server
+COPY --from=build /src/target/release/typhoon-asr /usr/local/bin/typhoon-asr
 COPY --from=models /models /models
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s CMD curl -sf http://127.0.0.1:8080/healthz || exit 1
-ENTRYPOINT ["typhoon-asr-edge-server", "--port", "8080", "--models-dir", "/models"]
+ENTRYPOINT ["typhoon-asr-server", "--port", "8080", "--models-dir", "/models"]
 CMD ["--workers", "4"]

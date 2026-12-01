@@ -1,6 +1,6 @@
 # models from a directory of the node, the API open, one pod
 image:
-  repository: typhoon-asr-edge-server
+  repository: typhoon-asr-server
   tag: local
   pullPolicy: Never
 replicaCount: 1

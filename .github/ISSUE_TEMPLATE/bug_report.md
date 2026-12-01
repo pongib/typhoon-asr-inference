@@ -17,5 +17,5 @@ about: Something is wrong, slow, or does not build
 - Rust version (`rustc --version`), if it is a build problem:
 
 **If a transcript looks wrong**: the last lines of
-`typhoon-asr-edge verify --model … --ref …` for this checkpoint, if you have NeMo at hand
+`typhoon-asr verify --model … --ref …` for this checkpoint, if you have NeMo at hand
 (docs/verification.md) — it shows at which stage the engine and NeMo part ways.

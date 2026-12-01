@@ -126,7 +126,7 @@ Every linear layer of the encoder is then one product over all of them and reads
 attention and the depthwise convolutions run per utterance, so nothing is padded and clips of any
 length mix; the decoder steps all utterances together. A row of a matrix product does not depend
 on the other rows, so each utterance's encoder output is bit-identical to running it alone —
-`typhoon-asr-edge batch` checks exactly that on a manifest.
+`typhoon-asr batch` checks exactly that on a manifest.
 
 **Beyond greedy, for hybrid checkpoints.** A hybrid checkpoint has two opinions about every
 utterance: the transducer's and the CTC head's.
@@ -221,6 +221,6 @@ engine/crates/typhoon-asr/src         the library (`typhoon_asr`)
                   the verified keyword pipeline
   weights.rs  profile.rs              safetensors loading, the opt-in profiler
 engine/crates/typhoon-asr/src/bin     the two programs of the package (features `cli`, `server`)
-  typhoon-asr-edge.rs                  the command line
-  typhoon-asr-edge-server/             HTTP / WebSocket server (main.rs, stream.rs, index.html)
+  typhoon-asr.rs                       the command line
+  typhoon-asr-server/             HTTP / WebSocket server (main.rs, stream.rs, index.html)
 ```

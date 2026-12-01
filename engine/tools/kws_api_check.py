@@ -3,7 +3,7 @@
 
 For every utterance of the manifest and every condition of the bias lists, POST the wav with the
 condition's list as `keywords` and write {"utt_id","condition","text"} lines — the file the
-benchmark's scorer reads, and the file `typhoon-asr-edge spot` writes, so the two can be compared
+benchmark's scorer reads, and the file `typhoon-asr spot` writes, so the two can be compared
 line by line (`--ref`). Also records, per condition, the list size, the hits and the server's
 timing (keywords ms, total ms) of every request.
 
@@ -103,7 +103,7 @@ def main():
     ap.add_argument("--key", default=None)
     ap.add_argument("--query", action="store_true", help="send the list as a query parameter instead of a form field")
     ap.add_argument("--out", required=True, help="hyps jsonl for the benchmark scorer")
-    ap.add_argument("--ref", default=None, help="hyps jsonl written by `typhoon-asr-edge spot` to compare with, line by line")
+    ap.add_argument("--ref", default=None, help="hyps jsonl written by `typhoon-asr spot` to compare with, line by line")
     ap.add_argument("--stats", default=None, help="per-request timing / hit records (json)")
     ap.add_argument("--spoken-from", default=None, help="manifest whose entity annotations supply spoken forms for the entries (see above)")
     args = ap.parse_args()

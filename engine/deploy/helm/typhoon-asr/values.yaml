@@ -43,7 +43,7 @@ server:
     idleTimeout: 60
     # seconds of audio a session may hold undecoded before the server stops reading its socket
     backlog: 30
-  # further flags of typhoon-asr-edge-server, e.g. ["--att-context=70,6", "--patch=off"]
+  # further flags of typhoon-asr-server, e.g. ["--att-context=70,6", "--patch=off"]
   extraArgs: []
   # further environment variables, in the Kubernetes form [{name: ..., value: ...}]
   extraEnv: []

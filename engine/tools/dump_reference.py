@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Dump NeMo intermediate activations + both heads' greedy outputs for a few utterances so the
-Rust engine can be checked layer by layer (`typhoon-asr-edge verify`).  Runs in the NeMo venv.
+Rust engine can be checked layer by layer (`typhoon-asr verify`).  Runs in the NeMo venv.
 
   python dump_reference.py --nemo typhoon-asr-realtime.nemo \
       --manifest data/gs2_bench/manifest.jsonl --n 3 --out engine_ref/typhoon-asr-realtime

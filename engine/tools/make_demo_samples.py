@@ -8,7 +8,7 @@ Writes `<out>/index.json` and copies the clips next to it; the server serves tha
 keyword lists from the benchmark: the entities spoken in the clip (bias@0), those plus 49
 distractors (bias@50) and 50 distractors none of which is spoken (dis@50).
 
-With `--hyps` (a hyps.jsonl written by `typhoon-asr-edge spot`) the clips are chosen among those
+With `--hyps` (a hyps.jsonl written by `typhoon-asr spot`) the clips are chosen among those
 where the plain transcript misses a listed entity that the boosted one gets right, so the
 difference is visible on the first try; without it they are picked at random among the clips
 with entities. The curated ids in PICK come first when present.

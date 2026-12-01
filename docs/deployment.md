@@ -7,15 +7,15 @@ into a Debian image with ffmpeg, so any audio container and sample rate is accep
 
 ```bash
 # models baked in: every directory under models/ that has been exported
-docker build -f engine/deploy/Dockerfile -t typhoon-asr-edge-server .
-docker run --rm -p 8080:8080 -e TYPHOON_API_KEY=change-me typhoon-asr-edge-server --workers 4
+docker build -f engine/deploy/Dockerfile -t typhoon-asr-server .
+docker run --rm -p 8080:8080 -e TYPHOON_API_KEY=change-me typhoon-asr-server --workers 4
 
 # or a server-only image with the models on the host
-docker build -f engine/deploy/Dockerfile --build-arg MODELS=engine/deploy/no_models -t typhoon-asr-edge-server .
-docker run --rm -p 8080:8080 -v "$PWD/models:/models" typhoon-asr-edge-server --workers 4
+docker build -f engine/deploy/Dockerfile --build-arg MODELS=engine/deploy/no_models -t typhoon-asr-server .
+docker run --rm -p 8080:8080 -v "$PWD/models:/models" typhoon-asr-server --workers 4
 ```
 
-The entrypoint is `typhoon-asr-edge-server --port 8080 --models-dir /models`; whatever follows the
+The entrypoint is `typhoon-asr-server --port 8080 --models-dir /models`; whatever follows the
 image name is appended (`--workers`, `--batch`, `--default-model`, …). With the models on the host,
 adding a checkpoint is copying its exported directory and restarting the container.
 
@@ -36,7 +36,7 @@ for permission to use the tile registers). In a container nothing else is requir
 
 ```bash
 cd engine && cargo build --release
-./target/release/typhoon-asr-edge-server --models-dir ../models --workers 8 --api-key "$KEY"
+./target/release/typhoon-asr-server --models-dir ../models --workers 8 --api-key "$KEY"
 ```
 
 `engine/.cargo/config.toml` compiles for the build machine's CPU; build on the kind of machine
@@ -78,7 +78,7 @@ values; its defaults are the settings this section arrives at.
 
 ```bash
 helm install asr engine/deploy/helm/typhoon-asr --namespace speech --create-namespace \
-  --set image.repository=REGISTRY/typhoon-asr-edge-server --set image.tag=0.1.0 \
+  --set image.repository=REGISTRY/typhoon-asr-server --set image.tag=0.1.1 \
   --set apiKey.value="$KEY" --set autoscaling.enabled=true
 ```
 

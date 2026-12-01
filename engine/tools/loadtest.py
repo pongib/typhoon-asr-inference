@@ -21,8 +21,8 @@ import aiohttp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-TRITON = None  # model name when talking to a Triton server (KServe v2 protocol) instead of typhoon-asr-edge-server
-API_KEY = None  # --key: Bearer token for typhoon-asr-edge-server
+TRITON = None  # model name when talking to a Triton server (KServe v2 protocol) instead of typhoon-asr-server
+API_KEY = None  # --key: Bearer token for typhoon-asr-server
 KEYWORDS = None  # --keywords: the same keyword list on every request (models with a CTC head)
 
 
@@ -180,7 +180,7 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--triton", default=None, metavar="MODEL",
                     help="talk to a Triton server (--url http://host:8000) using the KServe v2 protocol, model MODEL")
-    ap.add_argument("--key", default=None, help="API key of typhoon-asr-edge-server (Authorization: Bearer)")
+    ap.add_argument("--key", default=None, help="API key of typhoon-asr-server (Authorization: Bearer)")
     ap.add_argument("--keywords", default=None, help="keyword boosting on every request: comma-separated entries, or @file (one per line)")
     args = ap.parse_args()
     global TRITON, API_KEY, KEYWORDS

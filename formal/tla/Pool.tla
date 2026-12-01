@@ -1,6 +1,6 @@
 ------------------------------- MODULE Pool -------------------------------
 (***************************************************************************)
-(* The spin-waiting fork-join pool of engine/crates/typhoon-asr-edge/src/   *)
+(* The spin-waiting fork-join pool of engine/crates/typhoon-asr/src/       *)
 (* pool.rs.  One dispatcher (the thread calling `run`) and W workers.       *)
 (*                                                                         *)
 (* dispatch(n): write the job, n_tasks, next (0, or n in static mode),     *)

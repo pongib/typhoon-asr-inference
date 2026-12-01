@@ -58,7 +58,7 @@ fn serve_with(model: &str, more: &[&str]) -> Option<Server> {
         return None;
     }
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_typhoon-asr-edge-server"))
+    let child = Command::new(env!("CARGO_BIN_EXE_typhoon-asr-server"))
         .args(["--model", &format!("{model}={}", dir.display()), "--workers", "2", "--host", "127.0.0.1", "--port", &port.to_string()])
         .args(["--stream-idle-timeout", &IDLE_S.to_string(), "--stream-backlog", "1"])
         .args(more)

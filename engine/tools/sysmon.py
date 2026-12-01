@@ -2,7 +2,7 @@
 """Sample CPU utilisation (from /proc/stat) and a process's RSS every second for --seconds,
 then print a JSON summary. stdlib only.
 
-  python sysmon.py --pid $(pgrep -f typhoon-asr-edge-server) --seconds 60 --out mon.json
+  python sysmon.py --pid $(pgrep -f typhoon-asr-server) --seconds 60 --out mon.json
 """
 import argparse
 import json

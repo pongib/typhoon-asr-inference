@@ -1,6 +1,6 @@
 # typhoon-asr: a Helm chart for the server
 
-A Deployment of `typhoon-asr-edge-server` with its Service, and — each behind a value — a Secret
+A Deployment of `typhoon-asr-server` with its Service, and — each behind a value — a Secret
 for the API key, an Ingress, a HorizontalPodAutoscaler on the server's queue depth, a
 PodDisruptionBudget and the objects two kinds of Prometheus discover targets by. The defaults are
 what the load tests in [docs/deployment.md](../../../../docs/deployment.md) arrived at.
@@ -11,8 +11,8 @@ Build the image and push it where the cluster can pull it:
 
 ```bash
 # from the repository root; every exported model under models/ is baked in
-docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-edge-server:0.1.0 .
-docker push REGISTRY/typhoon-asr-edge-server:0.1.0
+docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-server:0.1.1 .
+docker push REGISTRY/typhoon-asr-server:0.1.1
 ```
 
 Then:
@@ -20,8 +20,8 @@ Then:
 ```bash
 helm install asr engine/deploy/helm/typhoon-asr \
   --namespace speech --create-namespace \
-  --set image.repository=REGISTRY/typhoon-asr-edge-server \
-  --set image.tag=0.1.0 \
+  --set image.repository=REGISTRY/typhoon-asr-server \
+  --set image.tag=0.1.1 \
   --set apiKey.value="$(openssl rand -hex 24)"
 
 kubectl -n speech rollout status deployment/asr-typhoon-asr

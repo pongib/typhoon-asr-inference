@@ -7,7 +7,7 @@ Bug reports, measurements on hardware we have not tried, and pull requests are w
 Please include what `GET /v1/models` (or the first line the command line prints) says about the
 backend — `amx-bf16`, `f32 (Accelerate)` or `f32 (gemm crate)` — the CPU model, the operating
 system, and the checkpoint. If a transcript looks wrong, the most useful thing is the output of
-`typhoon-asr-edge verify` for that checkpoint ([docs/verification.md](docs/verification.md)): it
+`typhoon-asr verify` for that checkpoint ([docs/verification.md](docs/verification.md)): it
 says at which stage the engine and NeMo part ways.
 
 Security problems: see [SECURITY.md](SECURITY.md).
@@ -31,7 +31,7 @@ enough for anything that touches the numeric path.
 
 - **Kernels, encoder, decoder, front end**: `verify` is `ALL MATCH` (on an AMX machine also with
   `TYPHOON_NO_AMX=1`), and the transcripts of a test set are identical, string for string, before
-  and after: run `typhoon-asr-edge bench --out` with both builds and compare the `hyp` fields. An
+  and after: run `typhoon-asr bench --out` with both builds and compare the `hyp` fields. An
   optimisation that changes a transcript is a bug until proven otherwise.
 - **A faster code path**: a unit test that it produces the bits of the code it replaces, and
   numbers from the same machine in the same session, alternating the two builds — cloud VMs drift

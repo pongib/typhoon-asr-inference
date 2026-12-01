@@ -16,20 +16,22 @@ categories = ["multimedia::audio", "command-line-utilities", "science"]
 
 [features]
 default = ["cli", "server"]
-# the `typhoon-asr-edge` command
+# the `typhoon-asr` command
 cli = ["dep:clap", "dep:flate2"]
-# `typhoon-asr-edge-server`
+# `typhoon-asr-server`
 server = ["dep:clap", "clap/env", "dep:axum", "dep:tokio", "dep:tower-http", "dep:crossbeam-channel", "dep:rand"]
 
 [[bin]]
-name = "typhoon-asr-edge"
-path = "src/bin/typhoon-asr-edge.rs"
+name = "typhoon-asr"
+path = "src/bin/typhoon-asr.rs"
 required-features = ["cli"]
+doc = false   # the library has the same name: its documentation is the package's
 
 [[bin]]
-name = "typhoon-asr-edge-server"
-path = "src/bin/typhoon-asr-edge-server/main.rs"
+name = "typhoon-asr-server"
+path = "src/bin/typhoon-asr-server/main.rs"
 required-features = ["server"]
+doc = false
 
 [[test]]
 name = "stream_sessions"

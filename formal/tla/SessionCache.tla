@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* A streaming session of a cache-aware checkpoint (`session_cache` and    *)
 (* `stream_thread` in engine/crates/typhoon-asr/src/bin/                   *)
-(* typhoon-asr-edge-server/stream.rs).                                     *)
+(* typhoon-asr-server/stream.rs).                                     *)
 (*                                                                         *)
 (* Two threads per connection.  The WebSocket task reads the socket; the   *)
 (* audio of a message goes to the engine thread in packets, the VAD runs   *)

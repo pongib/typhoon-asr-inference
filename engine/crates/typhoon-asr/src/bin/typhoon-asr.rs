@@ -14,7 +14,7 @@ use typhoon_asr::{parse_list, read_wav_16k, Boost, Entry, Head, Model};
 static GLOBAL: typhoon_asr::aligned::AlignedAlloc = typhoon_asr::aligned::AlignedAlloc;
 
 #[derive(Parser)]
-#[command(name = "typhoon-asr-edge", about = "CPU inference engine for the Typhoon ASR FastConformer models: RNN-T, TDT and CTC heads (Rust)")]
+#[command(name = "typhoon-asr", about = "CPU inference engine for the Typhoon ASR FastConformer models: RNN-T, TDT and CTC heads (Rust)")]
 struct Cli {
     /// worker threads of the engine (0 = all cores; 2 on macOS, where Accelerate does the products)
     #[arg(long, default_value_t = 0)]

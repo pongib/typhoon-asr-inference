@@ -8,12 +8,12 @@
 #   "8:1:8,16,64 4:8:64" = 8 workers without batching at 8, 16 and 64 clients, then 4 workers with
 #                          --batch 8 at 64 clients
 #
-# Environment: SRV (the `typhoon-asr-edge-server` binary), MODELS, DATA and NAMES as in
+# Environment: SRV (the `typhoon-asr-server` binary), MODELS, DATA and NAMES as in
 # bench_table.sh; PY = a Python with aiohttp (default python3); PORT (default 8090); REQUESTS of
 # one run (default 3000). Every timestamp is Thai time (ICT, UTC+7).
 set -u
 OUT=${1:?out dir}; CONFIGS=${2:?configurations}
-SRV=${SRV:-engine/target/release/typhoon-asr-edge-server}
+SRV=${SRV:-engine/target/release/typhoon-asr-server}
 MODELS=${MODELS:-models}
 DATA=${DATA:-data}
 NAMES=${NAMES:-"typhoon-asr-realtime typhoon-asr-edge"}

@@ -3,9 +3,9 @@ name: typhoon-asr
 description: The Typhoon ASR CPU inference server (HTTP and WebSocket streaming) on Kubernetes
 type: application
 # the chart's own version; bump it with every change to the chart
-version: 0.1.0
+version: 0.1.1
 # the engine version the chart was written for (the image tag used when image.tag is empty)
-appVersion: "0.1.0"
+appVersion: "0.1.1"
 home: https://github.com/pongib/typhoon-asr-inference
 sources:
   - https://github.com/pongib/typhoon-asr-inference

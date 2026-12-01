@@ -8,7 +8,7 @@
 #   baseline/bench_table.sh <out dir> "<thread counts>" <threads of the long runs> <streams at once>
 #
 # Environment:
-#   BIN     the `typhoon-asr-edge` binary        (default engine/target/release/typhoon-asr-edge)
+#   BIN     the `typhoon-asr` binary        (default engine/target/release/typhoon-asr)
 #   MODELS  directory of exported models         (default models)
 #   DATA    directory with <set>/manifest.jsonl  (default data; a set without a manifest is skipped)
 #   NAMES   the models to run                    (default: the three public ones that are there)
@@ -16,7 +16,7 @@
 # every timestamp is Thai time (ICT, UTC+7)
 set -u
 OUT=${1:?out dir}; THREADS=${2:?thread counts}; TLONG=${3:?threads of the long runs}; STREAMS=${4:?streams at once}
-BIN=${BIN:-engine/target/release/typhoon-asr-edge}
+BIN=${BIN:-engine/target/release/typhoon-asr}
 MODELS=${MODELS:-models}
 DATA=${DATA:-data}
 NAMES=${NAMES:-"typhoon-asr-realtime typhoon-asr-edge typhoon-asr-edge-streaming"}

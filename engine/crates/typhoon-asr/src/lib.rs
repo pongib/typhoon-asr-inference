@@ -15,7 +15,7 @@
 //! for TDT) or CTC greedy -> SentencePiece detok.
 //!
 //! The package is also what `cargo install typhoon-asr` installs: the command line
-//! (`typhoon-asr-edge`) and the server (`typhoon-asr-edge-server`) are its two programs, behind
+//! (`typhoon-asr`) and the server (`typhoon-asr-server`) are its two programs, behind
 //! the default features `cli` and `server`. As a library:
 //!
 //! ```no_run

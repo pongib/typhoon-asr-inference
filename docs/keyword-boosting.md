@@ -194,7 +194,7 @@ one in the format the tools read (`python baseline/prepare_data.py --sets contex
 ```bash
 M=models/typhoon-asr-edge
 # 1. dump one row per candidate: its features, and whether the entry really is in the utterance
-engine/target/release/typhoon-asr-edge spot --pipeline verified --model $M \
+engine/target/release/typhoon-asr spot --pipeline verified --model $M \
     --manifest data/contextasr/manifest.jsonl --lists data/contextasr/data/bias_lists.jsonl.gz \
     --conditions bias@50,dis@50 --base tdt --dump-features rows.jsonl --out dump_hyps.jsonl
 
@@ -205,7 +205,7 @@ uv run --with scikit-learn --with numpy python engine/tools/kws_verifier_fit.py 
     --rows rows.jsonl --label gold --featset extended --mask-tdt --keep-gold 0.995 --out $M/kws_verifier_stage1.json
 
 # 3. score every condition with the benchmark's own scorer
-engine/target/release/typhoon-asr-edge spot --pipeline verified --model $M \
+engine/target/release/typhoon-asr spot --pipeline verified --model $M \
     --manifest data/contextasr/manifest.jsonl --lists data/contextasr/data/bias_lists.jsonl.gz \
     --conditions none,bias@0,bias@50,dis@50 --base tdt --out hyps.jsonl --check
 python data/contextasr/scorer/score.py --annotations data/contextasr/data/utterances.jsonl \
@@ -280,10 +280,10 @@ python engine/tools/kws_summary.py --md api_stats.json     # list size, hits, ke
 ## From the command line
 
 ```bash
-engine/target/release/typhoon-asr-edge transcribe --model models/typhoon-asr-edge \
+engine/target/release/typhoon-asr transcribe --model models/typhoon-asr-edge \
     --keywords 'ฉะเชิงเทรา,Typhoon' clip.wav
 # or a file with one entry per line
-engine/target/release/typhoon-asr-edge transcribe --model models/typhoon-asr-edge \
+engine/target/release/typhoon-asr transcribe --model models/typhoon-asr-edge \
     --keywords @names.txt clip.wav
 ```
 

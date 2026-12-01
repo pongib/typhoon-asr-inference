@@ -1,7 +1,7 @@
 # The server and its API
 
 ```bash
-engine/target/release/typhoon-asr-edge-server --models-dir models --workers 4 --port 8080
+engine/target/release/typhoon-asr-server --models-dir models --workers 4 --port 8080
 ```
 
 One process, any number of models. A request runs on one worker thread with the engine
