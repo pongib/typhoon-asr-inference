@@ -1,7 +1,8 @@
 ------------------------------ MODULE Batcher ------------------------------
 (***************************************************************************)
 (* The leader/follower batched decoder of the server (`Batcher::decode` in  *)
-(* engine/crates/typhoon-asr-edge-server/src/main.rs, `--batch-decode N`). *)
+(* engine/crates/typhoon-asr/src/bin/typhoon-asr-edge-server/main.rs,      *)
+(* `--batch-decode N`).                                                    *)
 (*                                                                         *)
 (* A worker with an encoder output locks the batcher state and pushes its  *)
 (* item.  If a leader is running it unlocks and waits for its reply.       *)

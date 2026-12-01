@@ -220,6 +220,8 @@ engine/crates/typhoon-asr-edge/src
   kwspot.rs  pipeline.rs  verify.rs  score.rs  xsim.rs  transplant.rs  translit.rs  translit_nn.rs
                   the verified keyword pipeline
   weights.rs  profile.rs              safetensors loading, the opt-in profiler
-engine/crates/typhoon-asr-edge-cli     the command line
-engine/crates/typhoon-asr-edge-server  HTTP / WebSocket server (main.rs, stream.rs, index.html)
+engine/crates/typhoon-asr              the package of the two programs
+  src/bin/typhoon-asr-edge.rs          the command line
+  src/bin/typhoon-asr-edge-server/     HTTP / WebSocket server (main.rs, stream.rs, index.html)
+  src/lib.rs                           the library above, re-exported under the package's name
 ```

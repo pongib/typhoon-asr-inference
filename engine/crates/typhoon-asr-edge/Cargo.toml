@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 description = "CPU inference engine for the Typhoon ASR FastConformer models (RNN-T, TDT and CTC heads), written from scratch in Rust"
+readme = "README.md"
+keywords = ["speech-recognition", "asr", "thai", "fastconformer", "inference"]
+categories = ["multimedia::audio", "science"]
 
 [dependencies]
 anyhow = "1"

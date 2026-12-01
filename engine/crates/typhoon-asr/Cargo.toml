@@ -1,18 +1,28 @@
 [package]
-name = "typhoon-asr-edge-server"
+name = "typhoon-asr"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "HTTP / WebSocket server of the Typhoon ASR CPU inference engine"
+description = "Thai speech recognition on plain CPUs: the command line and the server of the Typhoon ASR inference engine, and its library"
+readme = "README.md"
+keywords = ["speech-recognition", "asr", "thai", "fastconformer", "inference"]
+categories = ["multimedia::audio", "command-line-utilities", "science"]
+
+# `cargo install typhoon-asr` installs the two programs; as a dependency the package is the engine's
+# library under one more name (src/lib.rs re-exports typhoon-asr-edge).
+
+[[bin]]
+name = "typhoon-asr-edge"
+path = "src/bin/typhoon-asr-edge.rs"
 
 [[bin]]
 name = "typhoon-asr-edge-server"
-path = "src/main.rs"
+path = "src/bin/typhoon-asr-edge-server/main.rs"
 
 [dependencies]
-typhoon-asr-edge = { path = "../typhoon-asr-edge" }
+typhoon-asr-edge = { version = "0.1.1", path = "../typhoon-asr-edge" }
 anyhow = "1"
 axum = { version = "0.7", features = ["multipart", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signal", "process", "io-util", "time"] }
@@ -24,6 +34,7 @@ crossbeam-channel = "0.5"
 rayon = "1"
 tower-http = { version = "0.5", features = ["cors", "fs"] }
 rand = "0.8"
+flate2 = "1"
 
 [dev-dependencies]
 # the streaming endpoint is tested through a WebSocket client (the crate axum's own sockets are built on)

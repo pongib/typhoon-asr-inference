@@ -20,7 +20,7 @@ COPY engine/crates ./crates
 # build host (the repo's .cargo/config.toml uses target-cpu=native for local builds).
 ARG TARGET_CPU=sapphirerapids
 ENV RUSTFLAGS="-C target-cpu=${TARGET_CPU}"
-RUN cargo build --release -p typhoon-asr-edge-server -p typhoon-asr-edge-cli \
+RUN cargo build --release -p typhoon-asr \
     && strip target/release/typhoon-asr-edge-server target/release/typhoon-asr-edge
 
 # MODELS = directory in the build context whose sub-directories are the models to bake in

@@ -18,7 +18,7 @@ done
 
 BIN=engine/target/release/typhoon-asr-edge-server
 if [ ! -x "$BIN" ] || [ -n "$(find engine/crates \( -name '*.rs' -o -name '*.html' -o -name 'Cargo.toml' \) -newer "$BIN" | head -1)" ]; then
-  (cd engine && cargo build --release -p typhoon-asr-edge-server)
+  (cd engine && cargo build --release -p typhoon-asr --bin typhoon-asr-edge-server)
 fi
 
 MODELS=()

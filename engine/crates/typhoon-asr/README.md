@@ -1,0 +1,49 @@
+# typhoon-asr
+
+Thai speech recognition on plain CPUs: a Rust inference engine for the
+[Typhoon ASR](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) models. No Python or GPU
+needed, the same accuracy as NeMo, several times faster.
+
+```bash
+cargo install typhoon-asr --locked
+```
+
+installs two programs:
+
+| program | what it is |
+|---|---|
+| `typhoon-asr-edge` | the command line: `transcribe`, `bench`, `batch`, `stream`, `spot`, `verify` |
+| `typhoon-asr-edge-server` | the HTTP and WebSocket server: an OpenAI-shaped endpoint, live streaming, several models in one process |
+
+They read a model directory, which is made once from a checkpoint with the export tool of the
+repository (the only step that needs Python):
+
+```bash
+git clone https://github.com/pongib/typhoon-asr-inference && cd typhoon-asr-inference
+curl -L -O https://huggingface.co/typhoon-ai/typhoon-asr-realtime/resolve/main/typhoon-asr-realtime.nemo
+pip install torch numpy safetensors sentencepiece pyyaml
+python engine/tools/export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
+
+typhoon-asr-edge transcribe --model models/typhoon-asr-realtime clip.wav
+typhoon-asr-edge-server --models-dir models --workers 4
+```
+
+`cargo install` compiles for a generic CPU of the platform. The numbers in the repository were
+measured with a build for the machine itself: `RUSTFLAGS="-C target-cpu=native" cargo install
+typhoon-asr --locked`.
+
+As a dependency, `typhoon-asr` is the engine's library ([`typhoon-asr-edge`](https://crates.io/crates/typhoon-asr-edge))
+re-exported:
+
+```rust
+use std::path::Path;
+use typhoon_asr::{read_wav_16k, Model};
+
+let model = Model::load(Path::new("models/typhoon-asr-realtime"))?;
+let samples = read_wav_16k(Path::new("clip.wav"))?; // or any mono f32 samples at 16 kHz
+println!("{}", model.transcribe(&samples)?.text);
+```
+
+Models, benchmarks, the server's API, keyword boosting and how the engine is checked against NeMo:
+[github.com/pongib/typhoon-asr-inference](https://github.com/pongib/typhoon-asr-inference).
+The checkpoints are not part of this package; they have their own licence (see their model cards).

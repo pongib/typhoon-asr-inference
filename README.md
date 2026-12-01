@@ -100,6 +100,13 @@ No Thai audio at hand? `python baseline/prepare_data.py --sets tvspeech` downloa
 clips to `data/tvspeech/wav/`. The command line reads 16 kHz mono PCM wav only; the server
 converts anything ffmpeg can read (mp3, m4a, webm, other sample rates) when `ffmpeg` is installed.
 
+The two programs can also be installed without a clone; the model directories still come from
+the export step above:
+
+```bash
+cargo install --git https://github.com/pongib/typhoon-asr-inference --locked typhoon-asr
+```
+
 ## Benchmarks
 
 The two models of the tables are `typhoon-asr-realtime` (115M parameters) and `typhoon-asr-edge`
@@ -328,10 +335,9 @@ The short version, with the long one in [docs/architecture.md](docs/architecture
 - [`engine/`](engine): the Rust workspace
   - [`crates/typhoon-asr-edge`](engine/crates/typhoon-asr-edge): the library (front end, encoder,
     decoders, keyword boosting, kernels)
-  - [`crates/typhoon-asr-edge-cli`](engine/crates/typhoon-asr-edge-cli): the `typhoon-asr-edge`
-    command (`transcribe`, `bench`, `batch`, `stream`, `spot`, `verify`)
-  - [`crates/typhoon-asr-edge-server`](engine/crates/typhoon-asr-edge-server):
-    `typhoon-asr-edge-server`, the HTTP and WebSocket server, and its test page
+  - [`crates/typhoon-asr`](engine/crates/typhoon-asr): the package of the two programs — the
+    `typhoon-asr-edge` command (`transcribe`, `bench`, `batch`, `stream`, `spot`, `verify`) and
+    `typhoon-asr-edge-server`, the HTTP and WebSocket server, with its test page
   - [`tools/`](engine/tools): `export_weights.py`, `dump_reference.py`, the load test, clients,
     keyword tools
   - [`deploy/`](engine/deploy): the Dockerfile, the Helm chart and plain Kubernetes manifests
