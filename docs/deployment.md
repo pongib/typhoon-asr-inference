@@ -21,7 +21,9 @@ adding a checkpoint is copying its exported directory and restarting the contain
 
 **Which CPUs the image runs on.** By default it is compiled for Sapphire Rapids
 (`target-cpu=sapphirerapids`): it needs a CPU with AVX-512, uses AMX where the CPU has it and falls
-back to the f32 path where it does not. For anything else pass `--build-arg TARGET_CPU=…`:
+back to the f32 path where it does not. The setting is about where the image runs, not where it
+is built: the build works on any x86-64 or arm64 machine, also one without AVX-512. For anything
+else pass `--build-arg TARGET_CPU=…`:
 
 | `TARGET_CPU` | runs on | notes |
 |---|---|---|

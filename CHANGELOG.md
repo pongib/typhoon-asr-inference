@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The Dockerfile builds on a machine without AVX-512. The default image is compiled for Sapphire
+  Rapids, and that flag used to reach the build scripts as well, which then could not run on the
+  machine that builds (a laptop, a CI runner, an emulated build). The build now names its target,
+  so the flag applies to the engine only.
+
 ## 0.1.1
 
 - **One package and new program names.** The engine is the package `typhoon-asr`

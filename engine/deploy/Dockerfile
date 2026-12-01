@@ -16,12 +16,18 @@ FROM rust:1.90-bookworm AS build
 WORKDIR /src
 COPY engine/Cargo.toml engine/Cargo.lock* ./
 COPY engine/crates ./crates
-# target-cpu=sapphirerapids enables AVX-512 + AMX code generation without tying the build to the
-# build host (the repo's .cargo/config.toml uses target-cpu=native for local builds).
+# target-cpu=sapphirerapids enables AVX-512 + AMX code generation (the repo's .cargo/config.toml uses
+# target-cpu=native for local builds). The build names its target explicitly, which makes cargo
+# apply the flags to the engine only: build scripts and procedural macros run on the machine that
+# builds, and that machine need not have the instructions of the target CPU (a laptop, a CI
+# runner, an emulated build).
 ARG TARGET_CPU=sapphirerapids
 ENV RUSTFLAGS="-C target-cpu=${TARGET_CPU}"
-RUN cargo build --release -p typhoon-asr \
-    && strip target/release/typhoon-asr-server target/release/typhoon-asr
+RUN TARGET="$(rustc -vV | sed -n 's/^host: //p')" \
+    && cargo build --release -p typhoon-asr --target "$TARGET" \
+    && mkdir /out \
+    && cp "target/$TARGET/release/typhoon-asr-server" "target/$TARGET/release/typhoon-asr" /out/ \
+    && strip /out/typhoon-asr-server /out/typhoon-asr
 
 # MODELS = directory in the build context whose sub-directories are the models to bake in
 # (default: models/ = every exported model; e.g. --build-arg MODELS=models_thai for a Thai-only image).
@@ -35,8 +41,8 @@ RUN chmod -R a+rX /models
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/typhoon-asr-server /usr/local/bin/typhoon-asr-server
-COPY --from=build /src/target/release/typhoon-asr /usr/local/bin/typhoon-asr
+COPY --from=build /out/typhoon-asr-server /usr/local/bin/typhoon-asr-server
+COPY --from=build /out/typhoon-asr /usr/local/bin/typhoon-asr
 COPY --from=models /models /models
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s CMD curl -sf http://127.0.0.1:8080/healthz || exit 1
