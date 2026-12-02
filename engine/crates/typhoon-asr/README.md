@@ -15,22 +15,30 @@ installs two programs:
 | `typhoon-asr` | the command line: `transcribe`, `bench`, `batch`, `stream`, `spot`, `verify` |
 | `typhoon-asr-server` | the HTTP and WebSocket server: an OpenAI-shaped endpoint, live streaming, several models in one process |
 
-They read a model directory, which is made once from a checkpoint with the export tool of the
-repository (the only step that needs Python):
+They read a model directory, which is made once from a checkpoint on Hugging Face (the only step
+that needs Python):
 
 ```bash
-git clone https://github.com/pongib/typhoon-asr-inference && cd typhoon-asr-inference
-curl -L -O https://huggingface.co/typhoon-ai/typhoon-asr-realtime/resolve/main/typhoon-asr-realtime.nemo
+HF=https://huggingface.co/typhoon-ai/typhoon-asr-realtime
+REPO=https://raw.githubusercontent.com/pongib/typhoon-asr-inference/main
+curl -L -O $HF/resolve/main/typhoon-asr-realtime.nemo
+curl -L -O $REPO/engine/tools/export_weights.py
 pip install torch numpy safetensors sentencepiece pyyaml
-python engine/tools/export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
-
-typhoon-asr transcribe --model models/typhoon-asr-realtime clip.wav
-typhoon-asr-server --models-dir models --workers 4
+python export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
 ```
 
-`cargo install` compiles for a generic CPU of the platform. The numbers in the repository were
-measured with a build for the machine itself: `RUSTFLAGS="-C target-cpu=native" cargo install
-typhoon-asr --locked`.
+Then, with 16 kHz mono wav files:
+
+```bash
+typhoon-asr transcribe --model models/typhoon-asr-realtime clip.wav
+typhoon-asr-server --models-dir models --workers 4
+curl -s --data-binary @clip.wav localhost:8080/v1/transcribe
+```
+
+`cargo install` compiles for a generic CPU of the platform, and the kernels (AMX and AVX-512, or
+Accelerate and NEON) are picked at start-up. The numbers in the repository were measured with a
+build for the machine itself: `RUSTFLAGS="-C target-cpu=native" cargo install typhoon-asr
+--locked`.
 
 ## As a library
 

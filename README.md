@@ -58,56 +58,106 @@ transcripts must not change.
 
 ## Quick start
 
-You need a Rust toolchain (1.90 or newer) and, once, Python to convert the checkpoint.
+### Install
+
+With a Rust toolchain (1.90 or newer; [rustup.rs](https://rustup.rs) installs one), one command
+builds the engine from [crates.io](https://crates.io/crates/typhoon-asr) and puts two programs on
+your `PATH`:
 
 ```bash
-git clone https://github.com/pongib/typhoon-asr-inference
-cd typhoon-asr-inference
+cargo install typhoon-asr --locked
+```
 
-# 1. download a checkpoint (462 MB) and export it to safetensors + JSON
-#    (the only step that needs Python)
+| Program | What it is |
+|---|---|
+| `typhoon-asr` | the command line: transcribe files, benchmark, check the engine against NeMo |
+| `typhoon-asr-server` | the HTTP and WebSocket server, with a test page for the browser |
+
+### Get a model
+
+The programs read a model directory, which is made once from a checkpoint on Hugging Face. This is
+the only step that needs Python:
+
+```bash
+# the checkpoint (462 MB) and the export script
 HF=https://huggingface.co/typhoon-ai/typhoon-asr-realtime
+REPO=https://raw.githubusercontent.com/pongib/typhoon-asr-inference/main
 curl -L -O $HF/resolve/main/typhoon-asr-realtime.nemo
+curl -L -O $REPO/engine/tools/export_weights.py
+
+# export it to safetensors + JSON (about ten seconds)
 pip install torch numpy safetensors sentencepiece pyyaml
-python engine/tools/export_weights.py typhoon-asr-realtime.nemo \
-    models/typhoon-asr-realtime
-
-# 2. build (compiles for the CPU of this machine)
-cd engine && cargo build --release && cd ..
-
-# 3. transcribe 16 kHz mono wav files: one JSON line per file (shortened here)
-engine/target/release/typhoon-asr transcribe \
-    --model models/typhoon-asr-realtime clip.wav
-# {"audio_s":4.4,"file":"clip.wav","text":"มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขา",...}
-
-# 4. serve every exported model under models/ (one request per worker thread)
-engine/target/release/typhoon-asr-server --models-dir models --workers 4
-curl -s --data-binary @clip.wav localhost:8080/v1/transcribe
-# the OpenAI-shaped endpoint; with ffmpeg installed the server takes mp3, m4a, webm ...
-curl -s -F file=@talk.mp3 -F model=typhoon-asr-realtime \
-    localhost:8080/v1/audio/transcriptions
-# http://localhost:8080/ in a browser is the test page: microphone, files, live streaming
+python export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
 ```
 
 With [uv](https://docs.astral.sh/uv/) the export needs no environment of its own:
 
 ```bash
 uv run --with torch --with numpy --with safetensors --with sentencepiece --with pyyaml \
-    python engine/tools/export_weights.py typhoon-asr-realtime.nemo \
-    models/typhoon-asr-realtime
+    python export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
 ```
 
-No Thai audio at hand? `python baseline/prepare_data.py --sets tvspeech` downloads 570 public test
-clips to `data/tvspeech/wav/`. The command line reads 16 kHz mono PCM wav only; the server
-converts anything ffmpeg can read (mp3, m4a, webm, other sample rates) when `ffmpeg` is installed.
+The other [checkpoints](#models) export the same way. Export the two edge checkpoints into a
+clone of this repository: its `models/` carries their keyword verifiers and the streaming
+checkpoint's log-mel statistics.
 
-The two programs are also on [crates.io](https://crates.io/crates/typhoon-asr): one command
-installs `typhoon-asr` and `typhoon-asr-server` without a clone. The model directories still come
-from the export step above.
+### Use it
+
+Transcribe files from the command line:
 
 ```bash
-cargo install typhoon-asr --locked
+# 16 kHz mono wav files in, one JSON line per file out (shortened here)
+typhoon-asr transcribe --model models/typhoon-asr-realtime clip.wav
+# {"audio_s":4.4,"file":"clip.wav","text":"มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขา",...}
 ```
+
+Or run the server:
+
+```bash
+# serves every model directory under models/, one request per worker thread
+typhoon-asr-server --models-dir models --workers 4
+
+# from another terminal
+curl -s --data-binary @clip.wav localhost:8080/v1/transcribe
+# the OpenAI-shaped endpoint; with ffmpeg installed the server takes mp3, m4a, webm ...
+curl -s -F file=@talk.mp3 -F model=typhoon-asr-realtime \
+    localhost:8080/v1/audio/transcriptions
+```
+
+`http://localhost:8080/` in a browser is the test page: microphone, files, live streaming.
+
+The command line reads 16 kHz mono PCM wav only (`ffmpeg -i talk.mp3 -ar 16000 -ac 1 clip.wav`
+makes one from any recording); the server converts anything ffmpeg can read when `ffmpeg` is
+installed.
+
+### Build from source
+
+The repository builds the same two programs, and has what the package leaves out: the tools, the
+benchmark scripts, the tracked files of the model directories, the Dockerfile and the Helm chart.
+
+```bash
+git clone https://github.com/pongib/typhoon-asr-inference
+cd typhoon-asr-inference
+cd engine && cargo build --release && cd ..
+
+# the programs are in engine/target/release/
+# (export a checkpoint as above, with the clone's engine/tools/export_weights.py)
+engine/target/release/typhoon-asr transcribe \
+    --model models/typhoon-asr-realtime clip.wav
+engine/target/release/typhoon-asr-server --models-dir models --workers 4
+```
+
+A build in the clone compiles for the CPU of the machine it runs on, and every number on this page
+was measured with such a build. `cargo install` compiles for a generic CPU of the platform; the
+kernels (AMX and AVX-512, or Accelerate and NEON) are picked at start-up either way. To install a
+build for the machine itself:
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo install typhoon-asr --locked
+```
+
+No Thai audio at hand? In the clone, `python baseline/prepare_data.py --sets tvspeech` downloads
+570 public test clips to `data/tvspeech/wav/`.
 
 ## Benchmarks
 
