@@ -11,26 +11,28 @@ at every stage; `typhoon-asr verify` runs the same audio through the engine and 
 
 ```bash
 # an environment with NeMo, e.g.  pip install "nemo_toolkit[asr]==2.4.0" torch==2.8.0 soundfile
-python engine/tools/dump_reference.py --nemo typhoon-asr-realtime.nemo \
-    --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-realtime
+python engine/tools/dump_reference.py --nemo typhoon_asr_edge.nemo \
+    --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-edge
 
-engine/target/release/typhoon-asr verify --model models/typhoon-asr-realtime --ref engine_ref/typhoon-asr-realtime
+engine/target/release/typhoon-asr verify --model models/typhoon-asr-edge --ref engine_ref/typhoon-asr-edge
 ```
 
 ```
 == 108-108913-46 (37764 samples)
   frames: got 237 want 237
-  feats        max|d| 9.887e-5  mean|d| 6.436e-7  rel 7.711e-7  (n=18960)
+  feats        max|d| 5.668e-5  mean|d| 7.137e-7  rel 8.551e-7  (n=18960)
   enc frames: got 30 want 30
-  pre_encode   max|d| 4.196e-4  mean|d| 6.924e-5  rel 1.992e-6  (n=15360)
-  xscaled      max|d| 9.475e-3  mean|d| 1.567e-3  rel 1.992e-6  (n=15360)
-  pos_emb      max|d| 9.537e-7  mean|d| 4.349e-9  rel 7.595e-9  (n=30208)
-  layer0       max|d| 1.068e-4  mean|d| 1.478e-5  rel 1.759e-6  (n=15360)
-  encoder      max|d| 8.583e-6  mean|d| 1.234e-7  rel 1.527e-6  (n=15360)
-  rnnt tokens MATCH (got 8 want 8), timestamps MATCH
-  rnnt text   MATCH
+  pre_encode   max|d| 1.526e-5  mean|d| 2.136e-6  rel 1.603e-6  (n=7680)
+  xscaled      max|d| 2.441e-4  mean|d| 3.418e-5  rel 1.603e-6  (n=7680)
+  pos_emb      max|d| 9.537e-7  mean|d| 4.472e-9  rel 7.807e-9  (n=15104)
+  layer0       max|d| 1.256e-5  mean|d| 2.025e-6  rel 1.445e-6  (n=7680)
+  encoder      max|d| 6.676e-6  mean|d| 4.873e-7  rel 6.091e-7  (n=7680)
+  tdt tokens MATCH (got 9 want 9), timestamps MATCH
+  tdt text   MATCH
+  ctc_logprobs max|d| 3.624e-5  mean|d| 6.121e-6  rel 3.124e-7  (n=61470)
+  ctc tokens MATCH (got 9 want 9)
 ...
-ALL MATCH (f32 (Accelerate, 160 linears))
+ALL MATCH (f32 (Accelerate, 152 linears))
 ```
 
 Per utterance: the log-mel features, the output of the subsampling, the scaled input and the
@@ -59,7 +61,16 @@ difference does over whole test sets is in the next section.
 
 `bench` writes every hypothesis; `baseline/bench_nemo.py --mode cer` does the same for NeMo, and
 `engine/tools/score.py` scores both with one piece of code and counts identical transcripts
-([performance.md](performance.md#reproducing) has the commands). For `typhoon-asr-realtime`:
+([performance.md](performance.md#reproducing) has the commands). For `typhoon-asr-edge`, decoded
+greedily as NeMo does:
+
+| set | CER, NeMo | CER, engine (AMX bf16) | identical transcripts |
+|---|---|---|---|
+| gs2_bench (1,000) | 6.57 | 6.61 | 89.8 % |
+| TVSpeech (570) | 8.37 | 8.40 | 64.6 % |
+| thai-contextasr-bench (2,062) | 9.59 | 9.62 | 84.1 % |
+
+For `typhoon-asr-realtime`:
 
 | set | CER, NeMo | CER, engine (AMX bf16) | identical transcripts |
 |---|---|---|---|
@@ -70,7 +81,8 @@ difference does over whole test sets is in the next section.
 NeMo here is NeMo 3.0.0 with PyTorch 2.15.0. A transcript that differs is, apart from the front
 end's two ends, a greedy decision between two tokens whose scores are almost equal; which way it
 falls changes with bf16 rounding, and in NeMo itself with the batch size, the numeric precision
-and the version: NeMo 3.0.0 and NeMo 2.4.0 agree on 96.8 % of the gs2_bench transcripts. That is
+and the version: NeMo 3.0.0 and NeMo 2.4.0 agree on 89.2 % of the gs2_bench transcripts with the
+33M model and on 96.8 % with the 115M. That is
 why the gate is the error rate (within 0.1 of NeMo's) together with `verify`, and not 100 %
 identical strings.
 

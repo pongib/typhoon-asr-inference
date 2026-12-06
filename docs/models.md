@@ -8,40 +8,41 @@ else — the command line, the server, the tools — takes that directory.
 
 | checkpoint | size | head | notes |
 |---|---|---|---|
-| [`typhoon-ai/typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) | 115M | RNN-T | Thai |
-| [`typhoon-ai/typhoon-isan-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime) | 115M | RNN-T | fine-tuned for the Isan dialect |
 | [`typhoon-ai/typhoon-asr-edge`](https://huggingface.co/typhoon-ai/typhoon-asr-edge) | 33M | TDT + CTC | Thai; keyword boosting and patch decoding |
 | [`typhoon-ai/typhoon-asr-edge-streaming`](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming) | 33M | TDT + CTC | the streaming variant: one checkpoint with 0.96 s or 0.48 s of look-ahead, or full context |
+| [`typhoon-ai/typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) | 115M | RNN-T | Thai |
+| [`typhoon-ai/typhoon-isan-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime) | 115M | RNN-T | fine-tuned for the Isan dialect |
 
-The two 115M checkpoints pass `verify` against NeMo 2.4.0 on the AMX path and on the f32 path.
-Both are 17 conformer layers × 512 with 8 attention heads, 8× depthwise-striding subsampling, an
-80-bin log-mel front end, a 2048-piece SentencePiece BPE vocabulary and a 640-wide LSTM prediction
-network. Their `config.json`, `vocab.json` and `tokenizer.json` are tracked under `models/` (they
-are what the export writes, so exporting leaves the working tree clean); the weights are not.
+The two edge checkpoints are 16 conformer layers × 256 with 4 attention heads, 8× depthwise-striding
+subsampling, an 80-bin log-mel front end, a 2048-piece SentencePiece BPE vocabulary (identity
+normaliser), and two heads on one encoder: a TDT transducer (640-wide LSTM prediction network,
+durations 0–4) and CTC. Both pass `verify` against NeMo 2.4.0 on the AMX path and on the f32 path,
+the streaming one in each of its three attention contexts, and on the f32 path every transcript of
+gs2_bench and TVSpeech is NeMo's character for character (NeMo 2.4.0 in fp32, one utterance at a
+time: 3,140 of 3,140 utterance-heads for `typhoon-asr-edge`, 4,710 of 4,710 over the three contexts
+of the streaming checkpoint). Their `config.json`, `vocab.json` and `tokenizer.json` are tracked
+under `models/` (they are what the export writes, so exporting leaves the working tree clean),
+and so are the keyword verifiers fitted for them ([keyword-boosting.md](keyword-boosting.md)); the
+weights are not.
 
-The two edge checkpoints are 16 conformer layers × 256 with 4 attention heads, the same subsampling
-and front end, a 2048-piece BPE vocabulary of their own (identity normaliser), and two heads on one
-encoder: a TDT transducer (640-wide prediction network, durations 0–4) and CTC. Both pass `verify`
-on the AMX path and on the f32 path, the streaming one in each of its three attention contexts, and
-on the f32 path every transcript of gs2_bench and TVSpeech is NeMo's character for character (NeMo
-2.4.0 in fp32, one utterance at a time: 3,140 of 3,140 utterance-heads for `typhoon-asr-edge`,
-4,710 of 4,710 over the three contexts of the streaming checkpoint). Next to their `config.json`,
-`vocab.json` and `tokenizer.json`, `models/` tracks the keyword verifiers fitted for them
-([keyword-boosting.md](keyword-boosting.md)).
+The two 115M checkpoints are 17 conformer layers × 512 with 8 attention heads, the same subsampling
+and front end, a 2048-piece BPE vocabulary of their own (`nmt_nfkc` normaliser) and one head, an
+RNN-T transducer with a 640-wide LSTM prediction network. Both pass `verify` against NeMo 2.4.0 on
+the AMX path and on the f32 path, and their `config.json`, `vocab.json` and `tokenizer.json` are
+tracked the same way.
 
 ## Exporting a checkpoint
 
 ```bash
-curl -L -O https://huggingface.co/typhoon-ai/typhoon-asr-realtime/resolve/main/typhoon-asr-realtime.nemo
+curl -L -O https://huggingface.co/typhoon-ai/typhoon-asr-edge/resolve/main/typhoon_asr_edge.nemo
 pip install torch numpy safetensors sentencepiece pyyaml       # no NeMo needed for this step
-python engine/tools/export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
-# wrote 688 tensors, 115.4M params, 2048 pieces (bpe, normaliser nmt_nfkc), model_type=rnnt durations=[]
-#   ctc=no -> models/typhoon-asr-realtime
+python engine/tools/export_weights.py typhoon_asr_edge.nemo models/typhoon-asr-edge
+# wrote 651 tensors, 33.2M params, 2048 pieces (bpe, normaliser identity), model_type=tdt
+#   durations=[0, 1, 2, 3, 4] ctc=yes -> models/typhoon-asr-edge
 ```
 
-The directory name is the model's name in the server (`--models-dir models`), so the Isan
-checkpoint goes to `models/typhoon-isan-asr-realtime` the same way. The export takes about ten
-seconds (Python 3.11 or newer) and writes:
+The directory name is the model's name in the server (`--models-dir models`). The export takes a
+few seconds for a 33M checkpoint and about ten for a 115M one (Python 3.11 or newer) and writes:
 
 | file | content |
 |---|---|
@@ -50,17 +51,20 @@ seconds (Python 3.11 or newer) and writes:
 | `vocab.json` | id → SentencePiece piece |
 | `tokenizer.json` | the pieces with their scores, the tokenizer's normaliser and its surface for `<unk>`: the engine's own text → ids encoder, used by keyword boosting |
 
-A 115M model directory is 462 MB on disk and about 0.9 GB resident once loaded; loading takes around
-a second. A 33M one is 133 MB on disk and about 0.4 GB resident.
+A 33M model directory is 133 MB on disk and about 0.4 GB resident once loaded. A 115M one is
+462 MB on disk and about 0.9 GB resident, and loading it takes around a second.
 
-The edge checkpoints export the same way. The streaming one streams with fixed log-mel statistics
-(below); its tracked `config.json` carries them, and an export into a directory that already has
-them keeps them:
+The other checkpoints export the same way, each from the `.nemo` file of its Hugging Face
+repository into a directory named after it (`models/typhoon-isan-asr-realtime` for the Isan
+checkpoint). The streaming one streams with fixed log-mel statistics (below); its tracked
+`config.json` carries them, and an export into a directory that already has them keeps them:
 
 ```bash
-python engine/tools/export_weights.py typhoon_asr_edge.nemo models/typhoon-asr-edge
 python engine/tools/export_weights.py typhoon_asr_edge_streaming.nemo models/typhoon-asr-edge-streaming
 # kept the global log-mel statistics of the existing models/typhoon-asr-edge-streaming/config.json (...)
+python engine/tools/export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
+# wrote 688 tensors, 115.4M params, 2048 pieces (bpe, normaliser nmt_nfkc), model_type=rnnt durations=[]
+#   ctc=no -> models/typhoon-asr-realtime
 ```
 
 ## What the engine supports

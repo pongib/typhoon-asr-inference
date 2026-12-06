@@ -54,12 +54,13 @@ it bakes in.
 
 `server.workers` is the number of requests a pod decodes at once; keep it equal to the CPUs the pod
 requests (`resources.requests.cpu`), and `limits.cpu` equal to the request so that the pod is not
-throttled in the middle of a request. A loaded 115M model takes about 0.9 GB of memory; add room
-for the requests in flight.
+throttled in the middle of a request. A loaded 33M model takes about 0.4 GB of memory and a 115M
+model about 0.9 GB; add room for the requests in flight.
 
 A request costs more than the length of its audio suggests, because the encoder attends over the
-whole utterance: on a 4-vCPU pod of an Emerald Rapids node the 115M model took 1.3 s for one
-minute of audio, 28 s for five and 120 s for ten, and a 30-minute file was still running after
+whole utterance: on a 4-vCPU pod of an Emerald Rapids node the 33M model took 0.5 s for one
+minute of audio, 12 s for five and 53 s for ten, the 115M model 1.3 s, 28 s and 120 s, and a
+30-minute file was still running after
 ten minutes with more than 2 GB of memory to itself — the second such request had the pod killed
 for its memory. `server.maxAudio` (300 s) is the most one request may carry; keep
 `server.longestRequest`, the memory limit and the timeouts of whatever is in front in step with

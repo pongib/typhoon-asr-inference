@@ -50,21 +50,23 @@ so that a quiet session is ended by the server, with its final, and not cut by t
 
 ## Sizing
 
-Measured numbers for the 115M model are in [performance.md](performance.md). As a starting point:
+Measured numbers are in [performance.md](performance.md). As a starting point:
 
-- A request occupies one worker thread for as long as it is decoded: about 34 ms for a 3.7 s
-  utterance on a Sapphire Rapids core, and the time grows a little faster than the audio.
+- A request occupies one worker thread for as long as it is decoded: for a 3.7 s utterance on a
+  Sapphire Rapids core about 16 ms with the 33M model and 34 ms with the 115M, and the time grows
+  a little faster than the audio.
 - `--workers` = vCPUs. The two hyper-threads of a core share its AMX unit and its L2, so the
   second worker on a core adds little throughput — but it keeps latency low while the machine is
   not saturated.
-- Memory: about 0.9 GB per loaded 115M model, plus the activations of the requests in flight.
+- Memory: about 0.4 GB per loaded 33M model and 0.9 GB per 115M model, plus the activations of
+  the requests in flight.
 - Several pods packed on one node share its L3 and its memory bandwidth, and this engine is bound
   by exactly those. Four 4-vCPU pods on a 16-vCPU node each delivered about 70 % of what a pod with
   the node to itself did. Size from a load test on the node type you will use, with the pods packed
   the way they will run.
 - Long recordings cost more than their length suggests (the encoder attends over the whole
-  utterance): five minutes of audio take the 115M model about 30 s of one core and ten minutes
-  about two minutes. The server refuses a request over `--max-audio` seconds (300 by default; the
+  utterance): five minutes of audio take the 33M model about 12 s of one core and ten minutes
+  about 53 s; the 115M model takes about 30 s and two minutes. The server refuses a request over `--max-audio` seconds (300 by default; the
   chart's `server.maxAudio`) with 413. Split long recordings into segments of tens of seconds on
   the client, or use the WebSocket endpoint, which segments at pauses. If you raise the limit,
   raise the memory limit and the timeouts in front of the server with it: two 30-minute files at

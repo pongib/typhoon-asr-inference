@@ -10,7 +10,7 @@ What the engine is measured against, and with.
 
 ```bash
 python baseline/prepare_data.py --sets gs2_bench tvspeech contextasr
-python baseline/bench_nemo.py --mode cer --nemo typhoon-asr-realtime.nemo \
+python baseline/bench_nemo.py --mode cer --nemo typhoon_asr_edge.nemo \
     --manifest data/gs2_bench/manifest.jsonl --out nemo_cer_gs2.json
 ```
 

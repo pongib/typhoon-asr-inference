@@ -31,9 +31,9 @@ A checkpoint file with another hash is another model: export it again and fit it
 ([docs/keyword-boosting.md](../docs/keyword-boosting.md)).
 
 These files are derived from
-[typhoon-ai/typhoon-asr-realtime](https://huggingface.co/typhoon-ai/typhoon-asr-realtime),
-[typhoon-ai/typhoon-isan-asr-realtime](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime),
-[typhoon-ai/typhoon-asr-edge](https://huggingface.co/typhoon-ai/typhoon-asr-edge) and
-[typhoon-ai/typhoon-asr-edge-streaming](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming)
+[typhoon-ai/typhoon-asr-edge](https://huggingface.co/typhoon-ai/typhoon-asr-edge),
+[typhoon-ai/typhoon-asr-edge-streaming](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming),
+[typhoon-ai/typhoon-asr-realtime](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) and
+[typhoon-ai/typhoon-isan-asr-realtime](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime)
 by the Typhoon team. They are distributed under the licence of those checkpoints (see the model
 cards for the current terms), not under the licence of the code.

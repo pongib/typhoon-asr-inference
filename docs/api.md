@@ -41,8 +41,8 @@ backlog builds, a free worker takes its share of the queue (queue length / worke
 besides its own) and stacks those utterances into one pass: every linear layer reads its weights
 once for the whole batch. A row of a matrix product does not depend on the other rows, so each
 answer is bit for bit what the request would get alone. On an 8-vCPU machine `--workers 4 --batch 8`
-raised the ceiling of the 115M model from 7,500 to 10,100 requests per minute
-([performance.md](performance.md)).
+raised the ceiling of the 33M model from 17,600 to 18,700 requests per minute and that of the 115M
+model from 7,500 to 10,100 ([performance.md](performance.md)).
 
 ## Authentication
 
@@ -71,17 +71,17 @@ which are averaged) is used as it is; anything else goes through ffmpeg. Up to 6
 | `keywords`, `tau` | query or form field | keyword boosting, hybrid checkpoints only ([keyword-boosting.md](keyword-boosting.md)) |
 
 ```bash
-curl -s --data-binary @clip.wav 'localhost:8080/v1/transcribe?model=typhoon-asr-realtime'
+curl -s --data-binary @clip.wav 'localhost:8080/v1/transcribe?model=typhoon-asr-edge'
 ```
 
 ```json
 {
-  "text": "มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขา",
-  "model": "typhoon-asr-realtime",
+  "text": "มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขาว่า",
+  "model": "typhoon-asr-edge",
   "audio_seconds": 4.4001875,
-  "n_tokens": 17,
-  "timing_ms": {"queue": 0.02, "decode_wav": 0.05, "features": 0.9, "encoder": 43.9,
-                "decoder": 3.9, "keywords": 0.0, "total": 48.8}
+  "n_tokens": 19,
+  "timing_ms": {"queue": 0.01, "decode_wav": 0.04, "features": 0.9, "encoder": 14.2,
+                "decoder": 6.6, "keywords": 0.0, "total": 21.8}
 }
 ```
 
@@ -89,8 +89,8 @@ curl -s --data-binary @clip.wav 'localhost:8080/v1/transcribe?model=typhoon-asr-
 stages inside the engine. With `include_timestamps=true`:
 
 ```json
-"timestamps": {"word": [{"text": "มันมาทางซ้ายแล้วก็พุ่งไปทาง", "start": 0.08, "end": 1.84},
-                        {"text": "ฝั่งขวามือข้างหน้ารถเขา", "start": 2.08, "end": 3.6}]}
+"timestamps": {"word": [{"text": "มันมาทางซ้ายแล้วก็พุ่งไปทาง", "start": 0.16, "end": 1.84},
+                        {"text": "ฝั่งขวามือข้างหน้ารถเขาว่า", "start": 2.24, "end": 3.76}]}
 ```
 
 Thai is written without spaces, so a "word" here is a subtitle-sized run: a new one starts at a
@@ -105,8 +105,8 @@ request over one of the limits below.
 
 - **Audio: `--max-audio` seconds, 300 by default.** The encoder attends over the whole utterance,
   so a request costs more than the length of its audio suggests, in time and in memory. On one
-  Emerald Rapids core (a worker thread of a 4-vCPU pod) the 115M model took 1.3 s for one minute
-  of audio, 4.5 s for two, 28 s for five and 120 s for ten; the 33M model 0.5, 1.9, 12 and 53 s. A
+  Emerald Rapids core (a worker thread of a 4-vCPU pod) the 33M model took 0.5 s for one minute
+  of audio, 1.9 s for two, 12 s for five and 53 s for ten; the 115M model 1.3, 4.5, 28 and 120 s. A
   30-minute file was still being decoded after ten minutes, with more than 2 GB of memory to
   itself, and a second one on the same pod had it killed for its memory. Split a long recording
   into segments on the client, or stream it over `/v1/stream`, which segments at pauses. A
@@ -120,18 +120,18 @@ The OpenAI shape, so a client library pointed at this server with `base_url` wor
 `multipart/form-data` with `file` and `model`.
 
 ```bash
-curl -s -F file=@talk.mp3 -F model=typhoon-asr-realtime localhost:8080/v1/audio/transcriptions
+curl -s -F file=@talk.mp3 -F model=typhoon-asr-edge localhost:8080/v1/audio/transcriptions
 ```
 
 ```json
 {
-  "text": "มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขา",
-  "model": "typhoon-asr-realtime",
-  "usage": {"type": "duration", "seconds": 4, "input_tokens": 55, "output_tokens": 17, "total_tokens": 72},
-  "timestamps": {"word": [{"text": "มันมาทางซ้ายแล้วก็พุ่งไปทาง", "start": 0.08, "end": 1.84},
-                          {"text": "ฝั่งขวามือข้างหน้ารถเขา", "start": 2.08, "end": 3.6}]},
-  "timing_ms": {"queue": 0.02, "decode_wav": 0.04, "features": 0.6, "encoder": 29.5,
-                "decoder": 3.0, "keywords": 0.0, "total": 33.1}
+  "text": "มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขาว่า",
+  "model": "typhoon-asr-edge",
+  "usage": {"type": "duration", "seconds": 4, "input_tokens": 55, "output_tokens": 19, "total_tokens": 74},
+  "timestamps": {"word": [{"text": "มันมาทางซ้ายแล้วก็พุ่งไปทาง", "start": 0.16, "end": 1.84},
+                          {"text": "ฝั่งขวามือข้างหน้ารถเขาว่า", "start": 2.24, "end": 3.76}]},
+  "timing_ms": {"queue": 0.01, "decode_wav": 0.04, "features": 0.7, "encoder": 12.8,
+                "decoder": 5.3, "keywords": 0.0, "total": 18.9}
 }
 ```
 
@@ -199,10 +199,15 @@ What a session can count on, and what it is held to:
 
 ```json
 {
-  "models": ["typhoon-asr-realtime"],
-  "default": "typhoon-asr-realtime",
-  "backend": "amx-bf16 (160 linears)",
+  "models": ["typhoon-asr-edge", "typhoon-asr-realtime"],
+  "default": "typhoon-asr-edge",
+  "backend": "amx-bf16 (152 linears)",
   "info": {
+    "typhoon-asr-edge": {
+      "decoder": "tdt", "heads": ["transducer", "ctc"], "params_m": 33.1,
+      "d_model": 256, "n_layers": 16, "n_heads": 4, "vocab_size": 2048,
+      "durations": [0, 1, 2, 3, 4], "keyword_boosting": true, "normalize": "per_feature"
+    },
     "typhoon-asr-realtime": {
       "decoder": "rnnt", "heads": ["transducer"], "params_m": 115.4,
       "d_model": 512, "n_layers": 17, "n_heads": 8, "vocab_size": 2048,
@@ -212,7 +217,8 @@ What a session can count on, and what it is held to:
 }
 ```
 
-`decoder` is `rnnt` or `tdt`; a hybrid checkpoint lists `ctc` among its `heads` and has
+`default` is the model a request without `model` gets, and `backend` the numeric path of that
+model. `decoder` is `rnnt` or `tdt`; a hybrid checkpoint lists `ctc` among its `heads` and has
 `keyword_boosting: true`; a cache-aware streaming checkpoint also has a `streaming` object with its
 look-ahead and chunk length.
 
@@ -255,5 +261,5 @@ With the OpenAI Python client:
 ```python
 from openai import OpenAI
 client = OpenAI(base_url="http://localhost:8080/v1", api_key="unused-or-your-key")
-print(client.audio.transcriptions.create(model="typhoon-asr-realtime", file=open("clip.wav", "rb")).text)
+print(client.audio.transcriptions.create(model="typhoon-asr-edge", file=open("clip.wav", "rb")).text)
 ```
