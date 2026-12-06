@@ -20,8 +20,8 @@ from pathlib import Path
 # rounds)
 DATA = [
     # model, size, this engine, NeMo
-    ("typhoon-asr-realtime", "115M parameters", 13.4, 91.4),
     ("typhoon-asr-edge", "33M parameters", 6.8, 51.8),
+    ("typhoon-asr-realtime", "115M parameters", 13.4, 91.4),
 ]
 SERIES = ("this engine", "NeMo + PyTorch, same CPU")
 

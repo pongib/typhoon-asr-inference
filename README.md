@@ -4,7 +4,7 @@
 
 **Thai speech recognition on plain CPUs.**
 
-A Rust inference engine for the [Typhoon ASR](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) models:<br>
+A Rust inference engine for the [Typhoon ASR](https://huggingface.co/typhoon-ai/typhoon-asr-edge) models:<br>
 no Python or GPU needed, the same accuracy as NeMo, several times faster.
 
 [![CI](https://github.com/pongib/typhoon-asr-inference/actions/workflows/ci.yml/badge.svg)](https://github.com/pongib/typhoon-asr-inference/actions/workflows/ci.yml)
@@ -21,7 +21,7 @@ no Python or GPU needed, the same accuracy as NeMo, several times faster.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-light.svg">
-    <img alt="Bar chart of the time to transcribe one utterance. typhoon-asr-realtime (115M parameters): 13.4 ms with this engine, 91 ms with NeMo. typhoon-asr-edge (33M parameters): 6.8 ms with this engine, 52 ms with NeMo." src="docs/assets/bench-light.svg" width="760">
+    <img alt="Bar chart of the time to transcribe one utterance. typhoon-asr-edge (33M parameters): 6.8 ms with this engine, 52 ms with NeMo. typhoon-asr-realtime (115M parameters): 13.4 ms with this engine, 91 ms with NeMo." src="docs/assets/bench-light.svg" width="760">
   </picture>
 </p>
 <p align="center">
@@ -35,23 +35,23 @@ transcripts must not change.
 
 ## Highlights
 
-- **Fast on plain CPUs.** `typhoon-asr-realtime` (115M parameters) transcribes a 3.7 s utterance
-  in 13 ms on four Sapphire Rapids cores — about seven times as fast as NeMo on the same machine — and
-  one 8-vCPU VM answers about 7,400 requests a minute, 10,100 with request batching.
-  [Benchmarks](#benchmarks)
+- **Fast on plain CPUs.** `typhoon-asr-edge` (33M parameters) transcribes a 3.7 s utterance in
+  7 ms on four Sapphire Rapids cores — more than seven times as fast as NeMo on the same machine —
+  and one 8-vCPU VM answers about 17,000 requests a minute. The 115M `typhoon-asr-realtime` takes
+  13 ms and answers about 7,400, or 10,100 with request batching. [Benchmarks](#benchmarks)
 - **NeMo's accuracy.** On three public test sets the character error rate is within 0.1 of
   NeMo's, and `verify` checks the engine against NeMo tensor by tensor: mel features, encoder
   activations, decoded tokens. [Correctness](#correctness)
+- **More than greedy decoding** for the hybrid TDT + CTC checkpoints (`typhoon-asr-edge` and its
+  streaming variant): per-request keyword boosting, patch decoding (a beam's accuracy at close to
+  greedy's cost) and cache-aware streaming — a live stream costs under 1 % of one core.
+  [Keyword boosting](#keyword-boosting)
 - **x86-64 and Apple Silicon.** bf16 kernels on Intel AMX (Sapphire Rapids and later), Accelerate
   and NEON on M-series Macs, a portable f32 path everywhere else. The path is picked at start-up.
 - **A server in the box.** HTTP with an OpenAI-shaped endpoint, WebSocket streaming with partial
   results, several models in one process, request batching, Prometheus metrics, API keys with
   short-lived browser tokens, a test page for the microphone — and a Dockerfile and a Helm chart
   whose pods drain before they stop. [The server](#the-server)
-- **More than greedy decoding** for the hybrid TDT + CTC checkpoints (`typhoon-asr-edge`, 33M
-  parameters, and its streaming variant): per-request keyword boosting, patch decoding (a beam's
-  accuracy at close to greedy's cost) and cache-aware streaming — a live stream costs under 1 % of
-  one core. [Keyword boosting](#keyword-boosting)
 - **Checked beyond tests.** Properties of the keyword pipeline are proved in Lean 4; the thread
   pool, the batched decoder and the streaming sessions are model-checked with TLA+. Both run in
   CI. [Correctness](#correctness)
@@ -76,30 +76,42 @@ cargo install typhoon-asr --locked
 ### Get a model
 
 The programs read a model directory, which is made once from a checkpoint on Hugging Face. This is
-the only step that needs Python:
+the only step that needs Python. The example is `typhoon-asr-edge`, the 33M model:
 
 ```bash
-# the checkpoint (462 MB) and the export script
-HF=https://huggingface.co/typhoon-ai/typhoon-asr-realtime
+# the checkpoint (133 MB) and the export script
+HF=https://huggingface.co/typhoon-ai/typhoon-asr-edge
 REPO=https://raw.githubusercontent.com/pongib/typhoon-asr-inference/main
-curl -L -O $HF/resolve/main/typhoon-asr-realtime.nemo
+curl -L -O $HF/resolve/main/typhoon_asr_edge.nemo
 curl -L -O $REPO/engine/tools/export_weights.py
 
-# export it to safetensors + JSON (about ten seconds)
+# export it to safetensors + JSON (a few seconds)
 pip install torch numpy safetensors sentencepiece pyyaml
-python export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
+python export_weights.py typhoon_asr_edge.nemo models/typhoon-asr-edge
+
+# optional, for keyword boosting: the verifiers fitted for this checkpoint
+for f in kws_verifier.json kws_verifier_stage1.json; do
+    curl -L -o models/typhoon-asr-edge/$f $REPO/models/typhoon-asr-edge/$f
+done
 ```
 
 With [uv](https://docs.astral.sh/uv/) the export needs no environment of its own:
 
 ```bash
 uv run --with torch --with numpy --with safetensors --with sentencepiece --with pyyaml \
-    python export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
+    python export_weights.py typhoon_asr_edge.nemo models/typhoon-asr-edge
 ```
 
-The other [checkpoints](#models) export the same way. Export the two edge checkpoints into a
-clone of this repository: its `models/` carries their keyword verifiers and the streaming
-checkpoint's log-mel statistics.
+The 115M `typhoon-asr-realtime` is exported the same way, into a directory of its own:
+
+```bash
+HF=https://huggingface.co/typhoon-ai/typhoon-asr-realtime
+curl -L -O $HF/resolve/main/typhoon-asr-realtime.nemo        # 462 MB
+python export_weights.py typhoon-asr-realtime.nemo models/typhoon-asr-realtime
+```
+
+The streaming checkpoint is best exported into a clone of this repository, whose `models/`
+carries the log-mel statistics it streams with: [docs/models.md](docs/models.md).
 
 ### Use it
 
@@ -107,8 +119,8 @@ Transcribe files from the command line:
 
 ```bash
 # 16 kHz mono wav files in, one JSON line per file out (shortened here)
-typhoon-asr transcribe --model models/typhoon-asr-realtime clip.wav
-# {"audio_s":4.4,"file":"clip.wav","text":"มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขา",...}
+typhoon-asr transcribe --model models/typhoon-asr-edge clip.wav
+# {"audio_s":4.4,"file":"clip.wav","text":"มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขาว่า",...}
 ```
 
 Or run the server:
@@ -120,11 +132,14 @@ typhoon-asr-server --models-dir models --workers 4
 # from another terminal
 curl -s --data-binary @clip.wav localhost:8080/v1/transcribe
 # the OpenAI-shaped endpoint; with ffmpeg installed the server takes mp3, m4a, webm ...
-curl -s -F file=@talk.mp3 -F model=typhoon-asr-realtime \
+curl -s -F file=@talk.mp3 -F model=typhoon-asr-edge \
     localhost:8080/v1/audio/transcriptions
 ```
 
-`http://localhost:8080/` in a browser is the test page: microphone, files, live streaming.
+`http://localhost:8080/` in a browser is the test page: microphone, files, live streaming. With
+several model directories under `models/`, the `model` field picks one per request
+(`model=typhoon-asr-realtime` for the 115M model); a request without it gets the first model
+loaded, or the one named by `--default-model`.
 
 The command line reads 16 kHz mono PCM wav only (`ffmpeg -i talk.mp3 -ar 16000 -ac 1 clip.wav`
 makes one from any recording); the server converts anything ffmpeg can read when `ffmpeg` is
@@ -143,7 +158,7 @@ cd engine && cargo build --release && cd ..
 # the programs are in engine/target/release/
 # (export a checkpoint as above, with the clone's engine/tools/export_weights.py)
 engine/target/release/typhoon-asr transcribe \
-    --model models/typhoon-asr-realtime clip.wav
+    --model models/typhoon-asr-edge clip.wav
 engine/target/release/typhoon-asr-server --models-dir models --workers 4
 ```
 
@@ -161,24 +176,24 @@ No Thai audio at hand? In the clone, `python baseline/prepare_data.py --sets tvs
 
 ## Benchmarks
 
-The two models of the tables are `typhoon-asr-realtime` (115M parameters) and `typhoon-asr-edge`
-(33M).
+The two models of the tables are `typhoon-asr-edge` (33M parameters) and `typhoon-asr-realtime`
+(115M).
 
 **Speed.** Mean time to transcribe one utterance of gs2_bench (1,000 utterances of 3.7 s), one
 request at a time. *Live streams* is the number of live audio streams that
 `typhoon-asr-edge-streaming` keeps up with at once on the machine's compute.
 
-| Machine | 115M | 33M | Live streams |
+| Machine | 33M | 115M | Live streams |
 |---|---:|---:|---:|
-| GCP `c3-standard-8`: 4 Sapphire Rapids cores | 12.9 ms | 6.5 ms | 651 |
-| GCP `n4-highcpu-16`: 8 Emerald Rapids cores | 9.0 ms | 5.1 ms | 1,438 |
-| MacBook Pro: Apple M2 Pro | 25.6 ms | 11.3 ms | 542 |
-| *NeMo on the `c3-standard-8`* | *91 ms* | *52 ms* | – |
+| GCP `c3-standard-8`: 4 Sapphire Rapids cores | 6.5 ms | 12.9 ms | 651 |
+| GCP `n4-highcpu-16`: 8 Emerald Rapids cores | 5.1 ms | 9.0 ms | 1,438 |
+| MacBook Pro: Apple M2 Pro | 11.3 ms | 25.6 ms | 542 |
+| *NeMo on the `c3-standard-8`* | *52 ms* | *91 ms* | – |
 
 *Eight threads on the two Xeons and four on the Mac, the fastest setting of each. The Xeons run
 the AMX bf16 kernels, the Mac the f32 path on Accelerate. NeMo's row is NeMo 3.0.0 with PyTorch
 2.15.0 (fp32) at four threads, its fastest setting, over the first 300 utterances in a session of
-2026-12-01, in which the engine took 13.4 ms and 6.8 ms over the same utterances. Live streams are
+2026-12-01, in which the engine took 6.8 ms and 13.4 ms over the same utterances. Live streams are
 counted at 0.96 s of look-ahead.*
 
 **Serving.** The HTTP server kept busy by a fixed number of clients, each sending its next request
@@ -188,13 +203,13 @@ deployment answers; *response time* is how long one request takes on average, wa
 <table>
 <thead>
 <tr><th rowspan="2">Deployment</th><th colspan="2">Requests per minute</th><th colspan="2">Response time</th></tr>
-<tr><th align="right">115M</th><th align="right">33M</th><th align="right">115M</th><th align="right">33M</th></tr>
+<tr><th align="right">33M</th><th align="right">115M</th><th align="right">33M</th><th align="right">115M</th></tr>
 </thead>
 <tbody>
-<tr><td>one <code>c3-standard-8</code>: 8 workers, 8 clients</td><td align="right">7,389</td><td align="right">17,019</td><td align="right">64 ms</td><td align="right">28 ms</td></tr>
-<tr><td>the same with <code>--workers 4 --batch 8</code>, 64 clients</td><td align="right">10,106</td><td align="right">18,671</td><td align="right">374 ms</td><td align="right">203 ms</td></tr>
-<tr><td>GKE: three 4-vCPU pods on one <code>n4-highcpu-16</code>, 12 clients</td><td align="right">11,996</td><td align="right">29,938</td><td align="right">55 ms</td><td align="right">23 ms</td></tr>
-<tr><td>MacBook Pro M2 Pro: 4 workers, 4 clients</td><td align="right">5,650</td><td align="right">11,572</td><td align="right">42 ms</td><td align="right">20 ms</td></tr>
+<tr><td>one <code>c3-standard-8</code>: 8 workers, 8 clients</td><td align="right">17,019</td><td align="right">7,389</td><td align="right">28 ms</td><td align="right">64 ms</td></tr>
+<tr><td>the same with <code>--workers 4 --batch 8</code>, 64 clients</td><td align="right">18,671</td><td align="right">10,106</td><td align="right">203 ms</td><td align="right">374 ms</td></tr>
+<tr><td>GKE: three 4-vCPU pods on one <code>n4-highcpu-16</code>, 12 clients</td><td align="right">29,938</td><td align="right">11,996</td><td align="right">23 ms</td><td align="right">55 ms</td></tr>
+<tr><td>MacBook Pro M2 Pro: 4 workers, 4 clients</td><td align="right">11,572</td><td align="right">5,650</td><td align="right">20 ms</td><td align="right">42 ms</td></tr>
 </tbody>
 </table>
 
@@ -206,13 +221,13 @@ decoding of the same checkpoint.
 
 | Model | Decoding | gs2_bench | TVSpeech | thai-contextasr-bench |
 |---|---|---:|---:|---:|
-| 115M | NeMo, greedy | 5.54 | 8.27 | 10.37 |
-| 115M | this engine, greedy | 5.49 | 8.34 | 10.36 |
 | 33M | NeMo, greedy | 6.57 | 8.37 | 9.59 |
 | 33M | this engine, patch decoding (the default) | **6.29** | **8.08** | **9.36** |
+| 115M | NeMo, greedy | 5.54 | 8.27 | 10.37 |
+| 115M | this engine, greedy | 5.49 | 8.34 | 10.36 |
 
 Greedy decoding of `typhoon-asr-edge` with this engine gives 6.61 on gs2_bench; patch decoding
-is what lowers it. A loaded 115M model takes about 0.9 GB of memory and a 33M model about 0.4 GB.
+is what lowers it. A loaded 33M model takes about 0.4 GB of memory and a 115M model about 0.9 GB.
 Measured on 2026-11-26, one session per machine with nothing else running; NeMo's numbers are
 NeMo 3.0.0 with PyTorch 2.15.0, measured on 2026-12-01. Per-thread tables, long-form audio,
 streaming latency, the comparison with NeMo 2.4.0 that the technical report quotes, and how to
@@ -222,21 +237,21 @@ reproduce all of it: [docs/performance.md](docs/performance.md).
 
 | Checkpoint | Parameters | Encoder | Head |
 |---|---:|---|---|
-| [`typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) | 115M | FastConformer, 17 layers × 512 | RNN-T |
-| [`typhoon-isan-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime) | 115M | the same, fine-tuned for the Isan dialect | RNN-T |
 | [`typhoon-asr-edge`](https://huggingface.co/typhoon-ai/typhoon-asr-edge) | 33M | FastConformer, 16 layers × 256 | TDT + CTC |
 | [`typhoon-asr-edge-streaming`](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming) | 33M | the same, causal, with chunked attention | TDT + CTC |
+| [`typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) | 115M | FastConformer, 17 layers × 512 | RNN-T |
+| [`typhoon-isan-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime) | 115M | the same, fine-tuned for the Isan dialect | RNN-T |
 
 The checkpoints are [typhoon-ai](https://huggingface.co/typhoon-ai)'s on Hugging Face, and each
 is verified against NeMo — the streaming one in all three of its modes: 0.96 s or 0.48 s of
 look-ahead, or full context.
 
 The engine sizes everything from a model's `config.json`, so one binary serves every checkpoint of
-the family and a server can hold several at once. The two 115M checkpoints are RNN-T models. The
-two edge checkpoints have a TDT transducer head plus a CTC head (NeMo's
-`EncDecHybridRNNTCTCBPEModel`), which is what unlocks keyword boosting, patch decoding and
-chunk-by-chunk streaming — features that need the CTC head and therefore do nothing for the RNN-T
-checkpoints. Other checkpoints of these architectures load the same way. Exporting, the files of a
+the family and a server can hold several at once. The two edge checkpoints have a TDT transducer
+head plus a CTC head (NeMo's `EncDecHybridRNNTCTCBPEModel`), which is what unlocks keyword
+boosting, patch decoding and chunk-by-chunk streaming. The two 115M checkpoints are RNN-T models:
+those features need the CTC head and therefore do nothing for them. Other checkpoints of these
+architectures load the same way. Exporting, the files of a
 model directory and how to check a checkpoint of your own: [docs/models.md](docs/models.md).
 
 The checkpoints are not part of this repository; they have their own licence and terms of use
@@ -292,7 +307,7 @@ typhoon-asr = { version = "0.1", default-features = false }
 use std::path::Path;
 use typhoon_asr::{read_wav_16k, Model};
 
-let model = Model::load(Path::new("models/typhoon-asr-realtime"))?;
+let model = Model::load(Path::new("models/typhoon-asr-edge"))?;
 let samples = read_wav_16k(Path::new("clip.wav"))?; // or any mono f32 samples at 16 kHz
 let transcript = model.transcribe(&samples)?;
 println!("{}", transcript.text); // also: tokens, frames, timing
@@ -300,7 +315,7 @@ println!("{}", transcript.text); // also: tokens, frames, timing
 
 [`examples/transcribe.rs`](engine/crates/typhoon-asr/examples/transcribe.rs) is the complete
 program, with the allocator and thread-pool set-up a binary should do
-(`cargo run --release --example transcribe -- ../models/typhoon-asr-realtime clip.wav` from
+(`cargo run --release --example transcribe -- ../models/typhoon-asr-edge clip.wav` from
 `engine/`). A `Model` is loaded once and shared between threads. The engine's own thread pool
 serves one transcription at a time, and transcriptions that overlap run on their caller's thread —
 so a server that wants one thread per request calls `pool::init(1)` at start, as the bundled one
@@ -336,11 +351,11 @@ The engine is developed against NeMo as the reference:
 
 ```bash
 # in an environment with NeMo 2.4.0: dump activations and decoded tokens for a few clips
-python engine/tools/dump_reference.py --nemo typhoon-asr-realtime.nemo \
-    --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-realtime
+python engine/tools/dump_reference.py --nemo typhoon_asr_edge.nemo \
+    --manifest data/gs2_bench/manifest.jsonl --n 4 --out engine_ref/typhoon-asr-edge
 # compare the engine with the dumps, tensor by tensor
 engine/target/release/typhoon-asr verify \
-    --model models/typhoon-asr-realtime --ref engine_ref/typhoon-asr-realtime
+    --model models/typhoon-asr-edge --ref engine_ref/typhoon-asr-edge
 # ... ALL MATCH
 ```
 
@@ -352,9 +367,10 @@ optimisation is held to "the transcripts did not change".
 The dumps are made with NeMo 2.4.0 because NeMo 2.5 changed how the log-mel features are computed
 at the two ends of an utterance (zero instead of reflected padding, one frame fewer counted at
 the end), and the engine computes them the earlier way. Against NeMo 3.0.0 its features
-therefore differ by about 1 % and a share of the transcripts are not the same string (3 % of
-gs2_bench for the 115M model, more of the long utterances), while the character error rate stays
-within 0.1 on every set: the table under [Benchmarks](#benchmarks) is against NeMo 3.0.0.
+therefore differ by about 1 % and a share of the transcripts are not the same string (10 % of
+gs2_bench for the 33M model and 3 % for the 115M one, more of the long utterances), while the
+character error rate stays within 0.1 on every set: the table under [Benchmarks](#benchmarks) is
+against NeMo 3.0.0.
 
 | What is claimed | How it is checked |
 |---|---|

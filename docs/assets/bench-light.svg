@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 186" width="760" height="186" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title>Time to transcribe one utterance: this engine against NeMo on the same CPU</title>
-<desc>typhoon-asr-realtime (115M parameters): this engine 13.4 ms, NeMo 91 ms; typhoon-asr-edge (33M parameters): this engine 6.8 ms, NeMo 52 ms. Lower is better.</desc>
+<desc>typhoon-asr-edge (33M parameters): this engine 6.8 ms, NeMo 52 ms; typhoon-asr-realtime (115M parameters): this engine 13.4 ms, NeMo 91 ms. Lower is better.</desc>
 <rect width="760" height="186" rx="6" fill="#ffffff"/>
 <rect x="196" y="18" width="12" height="12" rx="2" fill="#257de0"/>
 <text x="214" y="28.5" font-size="13" fill="#666666">this engine</text>
 <rect x="319.2" y="18" width="12" height="12" rx="2" fill="#9c9c9c"/>
 <text x="337.2" y="28.5" font-size="13" fill="#666666">NeMo + PyTorch, same CPU</text>
-<text x="182" y="68.0" font-size="14" font-weight="600" text-anchor="end" fill="#191919">typhoon-asr-realtime</text>
-<text x="182" y="85.0" font-size="12" text-anchor="end" fill="#666666">115M parameters</text>
-<path d="M196,50 h66.4 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-66.4 z" fill="#257de0"/>
-<text x="274.4" y="64.5" font-size="13" fill="#191919"><tspan font-weight="600">13.4 ms</tspan><tspan fill="#666666" dx="8">6.8× faster</tspan></text>
-<path d="M196,72 h476.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-476.0 z" fill="#9c9c9c"/>
-<text x="684.0" y="86.5" font-size="13" fill="#191919">91 ms</text>
-<text x="182" y="140.0" font-size="14" font-weight="600" text-anchor="end" fill="#191919">typhoon-asr-edge</text>
-<text x="182" y="157.0" font-size="12" text-anchor="end" fill="#666666">33M parameters</text>
-<path d="M196,122 h31.7 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-31.7 z" fill="#257de0"/>
-<text x="239.7" y="136.5" font-size="13" fill="#191919"><tspan font-weight="600">6.8 ms</tspan><tspan fill="#666666" dx="8">7.6× faster</tspan></text>
-<path d="M196,144 h268.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-268.0 z" fill="#9c9c9c"/>
-<text x="476.0" y="158.5" font-size="13" fill="#191919">52 ms</text>
+<text x="182" y="68.0" font-size="14" font-weight="600" text-anchor="end" fill="#191919">typhoon-asr-edge</text>
+<text x="182" y="85.0" font-size="12" text-anchor="end" fill="#666666">33M parameters</text>
+<path d="M196,50 h31.7 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-31.7 z" fill="#257de0"/>
+<text x="239.7" y="64.5" font-size="13" fill="#191919"><tspan font-weight="600">6.8 ms</tspan><tspan fill="#666666" dx="8">7.6× faster</tspan></text>
+<path d="M196,72 h268.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-268.0 z" fill="#9c9c9c"/>
+<text x="476.0" y="86.5" font-size="13" fill="#191919">52 ms</text>
+<text x="182" y="140.0" font-size="14" font-weight="600" text-anchor="end" fill="#191919">typhoon-asr-realtime</text>
+<text x="182" y="157.0" font-size="12" text-anchor="end" fill="#666666">115M parameters</text>
+<path d="M196,122 h66.4 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-66.4 z" fill="#257de0"/>
+<text x="274.4" y="136.5" font-size="13" fill="#191919"><tspan font-weight="600">13.4 ms</tspan><tspan fill="#666666" dx="8">6.8× faster</tspan></text>
+<path d="M196,144 h476.0 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-476.0 z" fill="#9c9c9c"/>
+<text x="684.0" y="158.5" font-size="13" fill="#191919">91 ms</text>
 <line x1="195.5" y1="42" x2="195.5" y2="172" stroke="#c2c2c2" stroke-width="1"/>
 </svg>
