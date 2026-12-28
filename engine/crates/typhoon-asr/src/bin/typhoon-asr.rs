@@ -6,6 +6,7 @@ use std::time::Instant;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use typhoon_asr::kws::{splice, Keyword, KeywordSpotter, ScoreMode};
+use typhoon_asr::poopey::{self, PoopeyModel};
 use typhoon_asr::tensor::Mat;
 use typhoon_asr::{parse_list, read_wav_16k, Boost, Entry, Head, Model};
 
@@ -43,6 +44,12 @@ struct Cli {
     /// (full context). Default: the one in the model's config
     #[arg(long, allow_hyphen_values = true)]
     att_context: Option<String>,
+    /// the arithmetic of the linear layers: `auto` (by CPU: bf16 with AMX, else f32, the model's
+    /// own numbers as closely as the CPU allows), `f32`, or `int8` (weights and activations in 8
+    /// bits on a CPU with VNNI: two to three times f32's speed, the results no longer the
+    /// model's to float precision)
+    #[arg(long)]
+    precision: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -65,6 +72,13 @@ enum Cmd {
         /// threshold for --keywords: minimum per-piece mean log-prob of a spot (default -4)
         #[arg(long, allow_negative_numbers = true)]
         tau: Option<f32>,
+        /// PoopeyASR checkpoints: the bonus of a --keywords word for each of its characters
+        /// (natural log probability)
+        #[arg(long, default_value_t = poopey::boost::SCORE)]
+        boost_score: f64,
+        /// PoopeyASR checkpoints: read each file as a live stream reads it (640 ms chunks)
+        #[arg(long)]
+        as_stream: bool,
         files: Vec<PathBuf>,
     },
     /// Run every utterance of a manifest sequentially (batch=1) and write per-utterance timings + hyps
@@ -256,6 +270,12 @@ fn main() -> Result<()> {
         }
         std::env::set_var("TYPHOON_NORM", n);
     }
+    if let Some(p) = &cli.precision {
+        if !typhoon_asr::precision::is_choice(p) {
+            return Err(anyhow!("--precision takes {}", typhoon_asr::precision::CHOICES));
+        }
+        std::env::set_var("TYPHOON_PRECISION", p); // read once, before the first model is loaded
+    }
     if let Some(c) = &cli.att_context {
         let ok = c.split_once(',').map_or(false, |(l, r)| l.trim().parse::<i64>().is_ok() && r.trim().parse::<i64>().is_ok());
         if !ok {
@@ -267,7 +287,16 @@ fn main() -> Result<()> {
     let threads = typhoon_asr::pool::init(if cli.threads > 0 { cli.threads } else { typhoon_asr::pool::default_threads() });
     rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().ok(); // only the f32 fallback GEMM uses rayon
     match cli.cmd {
-        Cmd::Transcribe { model, head, keywords, tau, files } => {
+        // a PoopeyASR checkpoint: the other model family (`poopey`), with its own handlers below
+        Cmd::Transcribe { model, keywords, boost_score, as_stream, files, .. } if poopey::is_poopey_dir(&model) => poopey_transcribe(&model, &files, keywords.as_deref(), boost_score, as_stream)?,
+        Cmd::Bench { model, manifest, limit, warmup, out, .. } if poopey::is_poopey_dir(&model) => poopey_bench(&model, &manifest, limit, warmup, out.as_deref())?,
+        Cmd::Verify { model, r#ref } if poopey::is_poopey_dir(&model) => poopey_verify(&model, &r#ref)?,
+        Cmd::Stream { model, manifest, limit, packet_ms, out, concurrency, .. } if poopey::is_poopey_dir(&model) => poopey_stream_sim(&model, &manifest, limit, packet_ms, out.as_deref(), concurrency)?,
+        Cmd::Batch { model, .. } | Cmd::Spot { model, .. } if poopey::is_poopey_dir(&model) => {
+            return Err(anyhow!("{} is a PoopeyASR checkpoint: this command is for the FastConformer checkpoints (transcribe, bench, stream and verify take both)", model.display()));
+        }
+        Cmd::Transcribe { as_stream: true, .. } => return Err(anyhow!("--as-stream is for PoopeyASR checkpoints; a FastConformer checkpoint streams with the `stream` command")),
+        Cmd::Transcribe { model, head, keywords, tau, files, .. } => {
             let t = Instant::now();
             let m = Model::load(&model)?;
             eprintln!("model loaded in {:.0} ms, backend {}, {}", t.elapsed().as_secs_f64() * 1000.0, m.backend(), serde_json::to_string(&m.info())?);
@@ -1177,7 +1206,7 @@ fn verify(model: &Path, ref_dir: &Path) -> Result<()> {
         return Err(anyhow!("no reference dumps under {}", ref_dir.display()));
     }
     let mut all_ok = true;
-    let bf16 = m.amx_layers > 0;
+    let bf16 = m.amx_layers > 0 || m.q8_layers > 0;
     for d in dirs {
         let meta: RefMeta = serde_json::from_str(&std::fs::read_to_string(d.join("meta.json"))?)?;
         println!("== {} ({} samples)", meta.id, meta.n_samples);
@@ -1243,4 +1272,395 @@ fn verify(model: &Path, ref_dir: &Path) -> Result<()> {
     }
     println!("{} ({})", if all_ok { "ALL MATCH" } else { "MISMATCHES FOUND" }, m.backend());
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------- PoopeyASR checkpoints
+
+fn poopey_load(model: &Path) -> Result<(PoopeyModel, f64)> {
+    let t = Instant::now();
+    let m = PoopeyModel::load(model)?;
+    let load_ms = t.elapsed().as_secs_f64() * 1000.0;
+    eprintln!("model loaded in {load_ms:.0} ms, backend {}, PoopeyASR, {:.1}M parameters", m.backend(), m.n_params() as f64 / 1e6);
+    Ok((m, load_ms))
+}
+
+/// `--keywords` for a PoopeyASR checkpoint: the words of the model's own word boost (an entry's
+/// spoken forms are for the FastConformer models and are not read here).
+fn poopey_boost(m: &PoopeyModel, keywords: Option<&str>, score: f64) -> Result<Option<std::sync::Arc<poopey::WordBoost>>> {
+    let Some(k) = keywords else { return Ok(None) };
+    let words: Vec<String> = read_keyword_arg(k)?.into_iter().map(|e| e.text).collect();
+    let b = m.word_boost(&words, score);
+    for (w, bad) in &b.left_out {
+        eprintln!("boost word {w:?} left out: the model never writes {bad}");
+    }
+    eprintln!("word boost: {} words, {score} a character", b.words.len());
+    Ok(Some(b))
+}
+
+fn poopey_transcribe(model: &Path, files: &[PathBuf], keywords: Option<&str>, score: f64, as_stream: bool) -> Result<()> {
+    let (m, _) = poopey_load(model)?;
+    let boost = poopey_boost(&m, keywords, score)?;
+    for f in files {
+        let samples = read_wav_16k(f)?;
+        let audio_s = samples.len() as f64 / 16000.0;
+        if as_stream {
+            // the file in pieces of 100 ms, as fast as the engine takes them
+            let mut s = m.stream();
+            if let Some(b) = &boost {
+                s = s.with_boost(b.clone());
+            }
+            let t = Instant::now();
+            for piece in samples.chunks(1600) {
+                s.feed(piece);
+            }
+            s.finish();
+            let r = s.result_tidied();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "file": f, "audio_s": audio_s, "decoder": "poopey-ctc", "mode": "stream", "text": r.text, "syllables": r.syllables,
+                    "chunks": s.reads, "chunk_ms": s.work_s * 1000.0 / s.reads.max(1) as f64, "total_ms": t.elapsed().as_secs_f64() * 1000.0,
+                })
+            );
+            continue;
+        }
+        let tr = m.recognize(&samples, boost.as_ref())?;
+        typhoon_asr::profile::report();
+        println!(
+            "{}",
+            serde_json::json!({
+                "file": f, "audio_s": audio_s, "decoder": "poopey-ctc", "text": tr.text,
+                "syllables": tr.syllables, "frames": tr.n_frames, "n_syllables": tr.n_syllables, "places": tr.n_places,
+                "feat_ms": tr.timing.feat_ms, "enc_ms": tr.timing.enc_ms, "dec_ms": tr.timing.dec_ms, "total_ms": tr.timing.total_ms,
+            })
+        );
+    }
+    Ok(())
+}
+
+/// `stream` for a PoopeyASR checkpoint: every utterance of the manifest through the model's own
+/// stream (640 ms chunks), the audio arriving in packets. Per utterance: the stream's text, the
+/// one-shot text beside it (the two readings differ by design: the stream sees one chunk ahead),
+/// the work of every chunk, and how far the final text is behind the audio. `--concurrency N`:
+/// N threads each stream their share, for how many real-time streams the machine holds.
+fn poopey_stream_sim(model: &Path, manifest: &Path, limit: Option<usize>, packet_ms: usize, out: Option<&Path>, concurrency: usize) -> Result<()> {
+    let (m, _) = poopey_load(model)?;
+    let mut rows = read_manifest(manifest)?;
+    if let Some(l) = limit {
+        rows.truncate(l);
+    }
+    let packet = (16 * packet_ms).max(1);
+    let audio_total: f64 = rows.iter().map(|r| r.duration).sum();
+    if concurrency > 1 {
+        let audio: Vec<Vec<f32>> = rows.iter().map(|r| read_wav_16k(Path::new(&r.audio_filepath))).collect::<Result<_>>()?;
+        let m = &m;
+        let t0 = Instant::now();
+        let step_ms: Vec<Vec<f64>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..concurrency)
+                .map(|w| {
+                    let audio = &audio;
+                    sc.spawn(move || {
+                        let mut ms = Vec::new();
+                        for s in audio.iter().skip(w).step_by(concurrency) {
+                            let mut st = m.stream();
+                            for piece in s.chunks(packet) {
+                                let t = Instant::now();
+                                if st.feed(piece) > 0 {
+                                    ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                                }
+                            }
+                            let t = Instant::now();
+                            st.finish();
+                            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                        }
+                        ms
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().expect("stream thread")).collect()
+        });
+        let wall = t0.elapsed().as_secs_f64();
+        let all: Vec<f64> = step_ms.into_iter().flatten().collect();
+        let summary = serde_json::json!({
+            "mode": "poopey-stream", "concurrency": concurrency, "threads_per_stream": typhoon_asr::pool::threads(), "n_utts": rows.len(),
+            "audio_seconds": audio_total, "wall_seconds": wall, "audio_per_wall": audio_total / wall,
+            "step_ms": {"mean": mean(&all), "p50": pct(&all, 50.0), "p90": pct(&all, 90.0), "p99": pct(&all, 99.0)},
+            "backend": m.backend(),
+        });
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(());
+    }
+    let (mut utts, mut all_step, mut all_final, mut all_lag) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut n_same, mut compute_total) = (0usize, 0.0f64);
+    for r in &rows {
+        let s = read_wav_16k(Path::new(&r.audio_filepath))?;
+        let one_shot = m.transcribe(&s)?;
+        let mut st = m.stream();
+        let (mut step_ms, mut lags) = (Vec::new(), Vec::new());
+        let mut settled = 0usize;
+        for piece in s.chunks(packet) {
+            let t = Instant::now();
+            if st.feed(piece) > 0 {
+                step_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                // how long after its end a syllable became final, in audio time
+                let res = st.result();
+                for syl in &res.syllables[settled..] {
+                    lags.push(st.audio_s() - syl.end);
+                }
+                settled = res.syllables.len();
+            }
+        }
+        let t = Instant::now();
+        st.finish();
+        let final_ms = t.elapsed().as_secs_f64() * 1000.0;
+        step_ms.push(final_ms);
+        let res = st.result();
+        let same = res.text == one_shot.text;
+        n_same += same as usize;
+        compute_total += st.work_s;
+        all_step.extend(step_ms.iter().cloned());
+        all_final.push(final_ms);
+        all_lag.extend(lags.iter().cloned());
+        utts.push(serde_json::json!({
+            "id": r.id, "duration": r.duration, "ref": r.text, "hyp": res.text, "syllables": res.syllables, "one_shot": one_shot.text, "same_as_one_shot": same,
+            "chunks": st.reads, "compute_ms": st.work_s * 1000.0, "final_ms": final_ms, "step_ms": step_ms, "lag_mean_s": mean(&lags),
+        }));
+    }
+    let n = rows.len();
+    let summary = serde_json::json!({
+        "engine": "typhoon-asr-rust", "backend": m.backend(), "mode": "poopey-stream", "packet_ms": packet_ms, "chunk_ms": m.cfg.chunk_ms,
+        "model": model.file_name().map(|n| n.to_string_lossy().to_string()),
+        "model_info": {"family": "poopeyasr", "params_m": (m.n_params() as f64 / 1e5).round() / 10.0},
+        "manifest": manifest, "n_utts": n, "threads": typhoon_asr::pool::threads(), "audio_seconds": audio_total,
+        "same_as_one_shot": n_same,
+        "lag_s": {"mean": mean(&all_lag), "p50": pct(&all_lag, 50.0), "p90": pct(&all_lag, 90.0)},
+        "step_ms": {"mean": mean(&all_step), "p50": pct(&all_step, 50.0), "p90": pct(&all_step, 90.0), "p99": pct(&all_step, 99.0), "max": all_step.iter().cloned().fold(f64::NEG_INFINITY, f64::max)},
+        "final_ms": {"mean": mean(&all_final), "p50": pct(&all_final, 50.0), "p90": pct(&all_final, 90.0)},
+        "compute_per_audio": compute_total / audio_total,
+        "utts": utts,
+    });
+    let mut brief = summary.clone();
+    brief.as_object_mut().unwrap().remove("utts");
+    println!("{}", serde_json::to_string_pretty(&brief)?);
+    if let Some(o) = out {
+        if let Some(p) = o.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::write(o, serde_json::to_string(&summary)?)?;
+        eprintln!("wrote {}", o.display());
+    }
+    Ok(())
+}
+
+/// `bench` for a PoopeyASR checkpoint: the same summary as the FastConformer one.
+fn poopey_bench(model: &Path, manifest: &Path, limit: Option<usize>, warmup: usize, out: Option<&Path>) -> Result<()> {
+    let (m, load_ms) = poopey_load(model)?;
+    let mut rows = read_manifest(manifest)?;
+    if let Some(l) = limit {
+        rows.truncate(l);
+    }
+    for r in rows.iter().take(warmup) {
+        m.transcribe(&read_wav_16k(Path::new(&r.audio_filepath))?)?;
+    }
+    let mut utts = Vec::with_capacity(rows.len());
+    let mut lat = Vec::with_capacity(rows.len());
+    let mut audio_total = 0.0;
+    let wall0 = Instant::now();
+    for r in &rows {
+        let s = read_wav_16k(Path::new(&r.audio_filepath))?;
+        let tr = m.transcribe(&s)?;
+        audio_total += r.duration;
+        lat.push(tr.timing.total_ms / 1000.0);
+        utts.push(serde_json::json!({
+            "id": r.id, "duration": r.duration, "ref": r.text, "hyp": tr.text,
+            "total_s": tr.timing.total_ms / 1000.0, "feat_s": tr.timing.feat_ms / 1000.0,
+            "enc_s": tr.timing.enc_ms / 1000.0, "dec_s": tr.timing.dec_ms / 1000.0,
+            "frames": tr.n_frames, "n_syllables": tr.n_syllables,
+        }));
+    }
+    let wall = wall0.elapsed().as_secs_f64();
+    typhoon_asr::profile::report();
+    let mean = lat.iter().sum::<f64>() / lat.len() as f64;
+    let summary = serde_json::json!({
+        "engine": "typhoon-asr-rust", "backend": m.backend(), "head": "poopey-ctc", "mode": "latency",
+        "model": model.file_name().map(|n| n.to_string_lossy().to_string()),
+        "model_info": {"family": "poopeyasr", "params_m": (m.n_params() as f64 / 1e5).round() / 10.0},
+        "manifest": manifest, "n_utts": rows.len(),
+        "threads": typhoon_asr::pool::threads(), "model_load_s": load_ms / 1000.0,
+        "audio_seconds": audio_total, "wall_seconds": wall, "rtfx": audio_total / wall,
+        "latency_s": {"n": lat.len(), "mean": mean, "p50": pct(&lat, 50.0), "p90": pct(&lat, 90.0),
+                      "p95": pct(&lat, 95.0), "p99": pct(&lat, 99.0),
+                      "min": lat.iter().cloned().fold(f64::INFINITY, f64::min),
+                      "max": lat.iter().cloned().fold(f64::NEG_INFINITY, f64::max)},
+        "rtf_mean": lat.iter().zip(rows.iter()).map(|(l, r)| l / r.duration).sum::<f64>() / lat.len() as f64,
+        "utts": utts,
+    });
+    let mut brief = summary.clone();
+    brief.as_object_mut().unwrap().remove("utts");
+    println!("{}", serde_json::to_string_pretty(&brief)?);
+    if let Some(o) = out {
+        if let Some(p) = o.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::write(o, serde_json::to_string(&summary)?)?;
+        eprintln!("wrote {}", o.display());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, PartialEq, Debug)]
+struct PoopeyRefSyl {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct PoopeyRefRow {
+    name: String,
+    audio_filepath: String,
+    text: String,
+    /// the model's own stream over the clip (infer.py)
+    stream_text: Option<String>,
+    stream_syllables: Option<Vec<PoopeyRefSyl>>,
+    /// with the reference package: boost words, the clip whole and as a stream with them, and
+    /// the clip as the package's recognizer reads it (cut at pauses, tidied)
+    boost_words: Option<Vec<String>>,
+    boost_text: Option<String>,
+    boost_stream_text: Option<String>,
+    recognize_text: Option<String>,
+    recognize_syllables: Option<Vec<PoopeyRefSyl>>,
+    recognize_stream_syllables: Option<Vec<PoopeyRefSyl>>,
+}
+
+fn poopey_same_syllables(got: &[poopey::Syllable], want: &[PoopeyRefSyl]) -> bool {
+    got.len() == want.len() && got.iter().zip(want).all(|(g, w)| g.text == w.text && (g.start - w.start).abs() < 1e-6 && (g.end - w.end).abs() < 1e-6)
+}
+
+/// `verify` for a PoopeyASR checkpoint, against what the model's own `infer.py` computes: every
+/// stage of every clip of the reference directory and the text, then the model's own stream over the clip
+/// (text and syllable times, fed in pieces of two sizes), and, when the reference was written
+/// with the model's package, the boost words and the recognizer for recordings of any length.
+/// On the f32 path every stage has to agree to float precision and every text has to be the
+/// reference's; with AMX the linear layers round to bf16, the stages are reported and a text may
+/// differ at a near-tie.
+fn poopey_verify(model: &Path, ref_dir: &Path) -> Result<()> {
+    let (m, _) = poopey_load(model)?;
+    let manifest = ref_dir.join("manifest.jsonl");
+    let rows: Vec<PoopeyRefRow> = std::fs::read_to_string(&manifest)
+        .with_context(|| format!("read {} (the reference directory's list of clips)", manifest.display()))?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    if rows.is_empty() {
+        return Err(anyhow!("no clips in {}", manifest.display()));
+    }
+    let exact = m.amx_layers == 0 && m.int8_layers == 0;
+    let (mut texts_equal, mut worst_rel, mut all_ok) = (0usize, 0f32, true);
+    let mut extra: std::collections::BTreeMap<String, (usize, usize)> = std::collections::BTreeMap::new();
+    for r in &rows {
+        let samples = read_wav_16k(Path::new(&r.audio_filepath))?;
+        let (tr, taps) = m.transcribe_tapped(&samples)?;
+        println!("== {} ({} samples, {} frames, {} syllables)", r.name, samples.len(), tr.n_frames, tr.n_syllables);
+        let stages = ref_dir.join(format!("{}.safetensors", r.name));
+        match if stages.exists() { poopey::compare_with_reference(&taps, &stages) } else { Ok(Vec::new()) } {
+            // (a reference written with --texts-only has no stages: the texts below are the check)
+            Ok(diffs) => {
+                for d in &diffs {
+                    let rel = d.max_abs_diff / d.ref_max_abs.max(1e-6);
+                    println!("  {:8} {:>5}x{:<5} max|d| {:.3e}  rel {:.3e}", d.stage, d.shape.0, d.shape.1, d.max_abs_diff, rel);
+                    // indices (ends, tokens, slots) are exact or wrong; activations are judged relative to their size
+                    let index = matches!(d.stage.as_str(), "ends" | "tokens" | "slots" | "places");
+                    if !index {
+                        worst_rel = worst_rel.max(rel);
+                    }
+                    if exact && ((index && d.max_abs_diff != 0.0) || (!index && rel > 1e-3)) {
+                        all_ok = false;
+                    }
+                }
+            }
+            Err(e) => {
+                // a different cut: nothing after it lines up
+                println!("  stages not comparable: {e}");
+                if exact {
+                    all_ok = false;
+                }
+            }
+        }
+        let same = tr.text == r.text;
+        texts_equal += same as usize;
+        println!("  text {}\n    got : {}\n    ref : {}", if same { "MATCH" } else { "DIFF" }, tr.text, r.text);
+        if exact && !same {
+            all_ok = false;
+        }
+        // one more check of the same kind: `what` equal to the reference, or the verdict fails on the exact path
+        let mut check = |what: &str, same: bool, got: &str, want: &str| {
+            extra.entry(what.to_string()).or_insert((0usize, 0usize)).1 += 1;
+            if same {
+                extra.get_mut(what).expect("inserted above").0 += 1;
+                println!("  {what} MATCH");
+            } else {
+                println!("  {what} DIFF\n    got : {got}\n    ref : {want}");
+                if exact {
+                    all_ok = false;
+                }
+            }
+        };
+        let stream_of = |piece: usize, boost: Option<&std::sync::Arc<poopey::WordBoost>>| {
+            let mut s = m.stream();
+            if let Some(b) = boost {
+                s = s.with_boost(b.clone());
+            }
+            for p in samples.chunks(piece) {
+                s.feed(p);
+            }
+            s.finish();
+            s
+        };
+        if let Some(want) = &r.stream_text {
+            // pieces of 100 ms, as the reference fed them, and of an odd size: the stream does not depend on it
+            let (a, b) = (stream_of(1600, None).result(), stream_of(977, None).result());
+            let times = r.stream_syllables.as_ref().is_none_or(|w| poopey_same_syllables(&a.syllables, w));
+            check("stream text", a.text == *want, &a.text, want);
+            check("stream syllable times", times, "", "");
+            check("stream in other pieces", a == b, &b.text, &a.text);
+        }
+        if let (Some(words), Some(want)) = (&r.boost_words, &r.boost_text) {
+            let b = m.word_boost(words, poopey::boost::SCORE);
+            let got = m.transcribe_with(&samples, Some(&b))?;
+            check("boost text", got.text == *want, &got.text, want);
+            if let Some(want) = &r.boost_stream_text {
+                let got = stream_of(1600, Some(&b)).result();
+                check("boost stream text", got.text == *want, &got.text, want);
+            }
+        }
+        if let Some(want) = &r.recognize_text {
+            let got = m.recognize(&samples, None)?;
+            let times = r.recognize_syllables.as_ref().is_none_or(|w| poopey_same_syllables(&got.syllables, w));
+            check("recognizer text", got.text == *want, &got.text, want);
+            check("recognizer syllables", times, "", "");
+        }
+        if let Some(want) = &r.recognize_stream_syllables {
+            let got = stream_of(1600, None).result_tidied();
+            check("recognizer stream syllables", poopey_same_syllables(&got.syllables, want), "", "");
+        }
+    }
+    println!("\n{} of {} texts equal to the reference; largest relative difference of an activation {:.2e}; backend {}", texts_equal, rows.len(), worst_rel, m.backend());
+    for (what, (ok, n)) in &extra {
+        println!("{what}: {ok} of {n} equal to the reference");
+    }
+    if !exact {
+        if m.int8_layers > 0 {
+            println!("(int8 linear layers: the activations differ by the rounding to 8 bits and texts differ where two readings are close; --precision f32 checks the f32 path exactly)");
+        } else {
+            println!("(bf16 linear layers: the activations differ by the rounding, a text may differ at a near-tie; TYPHOON_NO_AMX=1 checks the f32 path exactly)");
+        }
+    }
+    if all_ok {
+        println!("VERIFY OK");
+        Ok(())
+    } else {
+        Err(anyhow!("verify failed"))
+    }
 }

@@ -211,11 +211,14 @@ impl RelPosAttention {
             let (scores, band) = rest.split_at_mut(n_scores);
             let band = &mut band[..n_band];
             let _sp = span("att.h.prep");
+            // (slices of one length, so that the two sums are computed a register at a time)
+            let (bu, bv) = (&self.bias_u[qo..qo + dk], &self.bias_v[qo..qo + dk]);
             for (ii, i) in (r_lo..r_hi).enumerate() {
                 let q = &qkv[i * 3 * d + qo..i * 3 * d + qo + dk];
+                let (qur, qvr) = (&mut qu[ii * dk..(ii + 1) * dk], &mut qv[ii * dk..(ii + 1) * dk]);
                 for j in 0..dk {
-                    qu[ii * dk + j] = q[j] + self.bias_u[qo + j];
-                    qv[ii * dk + j] = q[j] + self.bias_v[qo + j];
+                    qur[j] = q[j] + bu[j];
+                    qvr[j] = q[j] + bv[j];
                 }
             }
             let kt = &kt_all[hd * dk * t..(hd + 1) * dk * t]; // [dk][T]
@@ -425,7 +428,7 @@ thread_local! {
 
 /// A Vec<f32> whose every element the caller writes before reading (skips the zero fill).
 #[inline]
-fn uninit_vec(n: usize) -> Vec<f32> {
+pub(crate) fn uninit_vec(n: usize) -> Vec<f32> {
     let mut v = Vec::with_capacity(n);
     // SAFETY: f32 has no invalid bit patterns; callers overwrite every element before reading
     unsafe { v.set_len(n) };

@@ -68,6 +68,7 @@ use tokio::sync::oneshot;
 use tower_http::cors::{Any, CorsLayer};
 use typhoon_asr::{parse_list, Boost, Entry, Hit, Keyword, Model};
 
+mod poopey;
 mod stream;
 
 // every allocation of 1 KB or more on a cache-line boundary (see `aligned`)
@@ -152,6 +153,11 @@ struct Args {
     /// `130,12` = 0.96 s); models trained with one context are not affected
     #[arg(long, allow_hyphen_values = true)]
     att_context: Option<String>,
+    /// the arithmetic of the linear layers, for every model of this server: `auto` (by CPU: bf16
+    /// with AMX, else f32), `f32`, or `int8` (8-bit weights and activations on a CPU with VNNI:
+    /// faster, the results no longer the model's to float precision)
+    #[arg(long)]
+    precision: Option<String>,
     /// seconds a streaming session may go without any message from its client before the server
     /// ends it as if the client had said end: the open segment gets its final, `done` carries
     /// `"reason":"idle"` and the socket is closed (0 = never)
@@ -331,6 +337,14 @@ pub(crate) struct Job {
     pub(crate) reply: oneshot::Sender<Result<TranscribeResponse, String>>,
 }
 
+/// What a worker takes from the queue: a request for a FastConformer model, or a piece of work
+/// that brings its own code (a request for a PoopeyASR model, see `poopey`). Both wait in the
+/// same queue for the same workers.
+pub(crate) enum Work {
+    Job(Job),
+    Task(Box<dyn FnOnce() + Send>),
+}
+
 pub(crate) struct LoadedModel {
     pub(crate) name: String,
     pub(crate) model: Arc<Model>,
@@ -409,8 +423,13 @@ impl Batcher {
 }
 
 pub(crate) struct AppState {
-    pub(crate) tx: crossbeam_channel::Sender<Job>,
+    pub(crate) tx: crossbeam_channel::Sender<Work>,
+    /// the FastConformer models
     pub(crate) models: Vec<Arc<LoadedModel>>,
+    /// the PoopeyASR models (the other model family, see `poopey`)
+    pub(crate) poopey: Vec<Arc<poopey::Loaded>>,
+    /// the model a request without `model` gets
+    pub(crate) default_model: String,
     pub(crate) workers: usize,
     pub(crate) batch: usize,
     pub(crate) served: AtomicU64,
@@ -437,17 +456,30 @@ pub(crate) struct AppState {
 }
 
 impl AppState {
-    /// the model called `name`, or the default one when `name` is empty
+    /// the FastConformer model called `name`, or the default one when `name` is empty (a request
+    /// for a PoopeyASR model is taken by `poopey_model` before this is asked)
     pub(crate) fn model(&self, name: Option<&str>) -> Result<Arc<LoadedModel>, String> {
-        match name.map(str::trim).filter(|s| !s.is_empty()) {
-            None => Ok(self.models[0].clone()),
-            Some(n) => self
-                .models
-                .iter()
-                .find(|m| m.name == n)
-                .cloned()
-                .ok_or_else(|| format!("unknown model `{n}`; loaded: {}", self.models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", "))),
+        let n = name.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&self.default_model);
+        self.models.iter().find(|m| m.name == n).cloned().ok_or_else(|| format!("unknown model `{n}`; loaded: {}", self.model_names().join(", ")))
+    }
+
+    /// the PoopeyASR model called `name` (the default model when `name` is empty), if it is one
+    pub(crate) fn poopey_model(&self, name: Option<&str>) -> Option<Arc<poopey::Loaded>> {
+        if self.poopey.is_empty() {
+            return None;
         }
+        let n = name.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&self.default_model);
+        self.poopey.iter().find(|m| m.name == n).cloned()
+    }
+
+    /// every loaded model, the default first
+    pub(crate) fn model_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.models.iter().map(|m| m.name.clone()).chain(self.poopey.iter().map(|m| m.name.clone())).collect();
+        if let Some(i) = v.iter().position(|n| *n == self.default_model) {
+            let d = v.remove(i);
+            v.insert(0, d);
+        }
+        v
     }
 
     /// `key` is the master key or a live session token
@@ -622,7 +654,11 @@ async fn to_samples16k(ffmpeg: &str, input: Bytes, max_s: f64) -> Result<Vec<f32
 
 /// the samples of a job, or why it cannot run
 fn job_samples(job: &Job) -> Result<Vec<f32>, String> {
-    match &job.input {
+    input_samples(&job.input)
+}
+
+pub(crate) fn input_samples(input: &JobInput) -> Result<Vec<f32>, String> {
+    match input {
         JobInput::Wav(b) => decode_wav(b),
         JobInput::Samples(s) => if s.len() < 1600 { Err("audio shorter than 0.1 s".into()) } else { Ok(s.clone()) },
     }
@@ -746,8 +782,15 @@ fn batch_greedy() -> bool {
     *F.get_or_init(|| std::env::var("TYPHOON_BATCH_GREEDY").is_ok())
 }
 
-fn worker_loop(rx: crossbeam_channel::Receiver<Job>, workers: usize, max_batch: usize, max_seconds: f64) {
-    while let Ok(job) = rx.recv() {
+fn worker_loop(rx: crossbeam_channel::Receiver<Work>, workers: usize, max_batch: usize, max_seconds: f64) {
+    while let Ok(work) = rx.recv() {
+        let job = match work {
+            Work::Job(job) => job,
+            Work::Task(task) => {
+                task();
+                continue;
+            }
+        };
         if max_batch <= 1 || job.model.batcher.is_some() {
             run_one(job);
             continue;
@@ -759,9 +802,12 @@ fn worker_loop(rx: crossbeam_channel::Receiver<Job>, workers: usize, max_batch: 
         // worker - and the batches grow to the limit only as the backlog does.
         let want = if batch_greedy() { max_batch } else { (1 + rx.len() / workers.max(1)).min(max_batch) };
         let mut jobs = vec![job];
+        // a task met on the way runs after the batch, on its own
+        let mut tasks = Vec::new();
         while jobs.len() < want {
             match rx.try_recv() {
-                Ok(j) => jobs.push(j),
+                Ok(Work::Job(j)) => jobs.push(j),
+                Ok(Work::Task(t)) => tasks.push(t),
                 Err(_) => break,
             }
         }
@@ -770,11 +816,15 @@ fn worker_loop(rx: crossbeam_channel::Receiver<Job>, workers: usize, max_batch: 
         } else {
             run_many(jobs, max_seconds);
         }
+        for task in tasks {
+            task();
+        }
     }
 }
 
-/// run one transcription; converts the input with ffmpeg when it is not 16 kHz PCM wav
-async fn submit(state: &AppState, model: Arc<LoadedModel>, audio: Bytes, boost: Option<JobBoost>) -> Result<TranscribeResponse, (StatusCode, String)> {
+/// A request's audio as a job takes it (converted with ffmpeg when it is not 16 kHz PCM wav), or
+/// 413 when it is longer than the server allows.
+pub(crate) async fn request_input(state: &AppState, audio: Bytes) -> Result<JobInput, (StatusCode, String)> {
     let limit = state.max_audio_s;
     let (input, samples) = match decode_wav(&audio) {
         Ok(s) => (JobInput::Wav(audio), s.len()),
@@ -790,18 +840,33 @@ async fn submit(state: &AppState, model: Arc<LoadedModel>, audio: Bytes, boost: 
             format!("the audio is longer than {limit:.0} s, the most one request may carry: send it in segments, or stream it over /v1/stream"),
         ));
     }
-    let (tx, rx) = oneshot::channel();
-    // counted until this future ends — also when the client goes away mid-request and the handler
-    // is dropped (aborted load-test requests used to leave `inflight` raised for good)
-    struct Inflight<'a>(&'a AtomicU64);
-    impl Drop for Inflight<'_> {
-        fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::Relaxed);
-        }
+    Ok(input)
+}
+
+/// A request in flight, counted in `AppState::inflight` until this is dropped — also when the
+/// client goes away mid-request and the handler is dropped (aborted load-test requests
+/// used to leave `inflight` raised for good)
+pub(crate) struct Inflight<'a>(&'a AtomicU64);
+
+impl<'a> Inflight<'a> {
+    pub(crate) fn new(state: &'a AppState) -> Self {
+        state.inflight.fetch_add(1, Ordering::Relaxed);
+        Inflight(&state.inflight)
     }
-    state.inflight.fetch_add(1, Ordering::Relaxed);
-    let _inflight = Inflight(&state.inflight);
-    if state.tx.send(Job { input, model, boost, enqueued: Instant::now(), reply: tx }).is_err() {
+}
+
+impl Drop for Inflight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// run one transcription; converts the input with ffmpeg when it is not 16 kHz PCM wav
+async fn submit(state: &AppState, model: Arc<LoadedModel>, audio: Bytes, boost: Option<JobBoost>) -> Result<TranscribeResponse, (StatusCode, String)> {
+    let input = request_input(state, audio).await?;
+    let (tx, rx) = oneshot::channel();
+    let _inflight = Inflight::new(state);
+    if state.tx.send(Work::Job(Job { input, model, boost, enqueued: Instant::now(), reply: tx })).is_err() {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "workers gone".into()));
     }
     let res = rx.await;
@@ -840,6 +905,8 @@ struct Form {
     model: Option<String>,
     keywords: Option<String>,
     tau: Option<String>,
+    /// PoopeyASR models: the bonus of a boost word for each of its characters
+    boost_score: Option<String>,
     /// OpenAI's free-text hint, read as a keyword list when `keywords` is absent
     prompt: Option<String>,
     /// "true" -> the response carries `timestamps: {word: [{text, start, end}]}` (what an API
@@ -859,6 +926,7 @@ async fn read_multipart(mut mp: Multipart) -> Result<Form, String> {
             Some("model") => f.model = Some(field.text().await.map_err(|e| e.to_string())?),
             Some("keywords") => f.keywords = Some(field.text().await.map_err(|e| e.to_string())?),
             Some("tau") => f.tau = Some(field.text().await.map_err(|e| e.to_string())?),
+            Some("boost_score") => f.boost_score = Some(field.text().await.map_err(|e| e.to_string())?),
             Some("prompt") => f.prompt = Some(field.text().await.map_err(|e| e.to_string())?),
             Some("include_timestamps") => f.include_timestamps = Some(field.text().await.map_err(|e| e.to_string())?),
             _ => {}
@@ -895,12 +963,19 @@ async fn transcribe(
         }
     };
     let audio = form.audio.unwrap_or_default();
+    // form fields first, query parameters otherwise
+    let keywords = form.keywords.as_deref().or(q.get("keywords").map(String::as_str));
+    if let Some(m) = state.poopey_model(form.model.as_deref().or(q.get("model").map(String::as_str))) {
+        let score = form.boost_score.as_deref().or(q.get("boost_score").map(String::as_str));
+        return match poopey::submit(&state, m, audio, keywords, score, false).await {
+            Ok(r) => (StatusCode::OK, Json(r.native())),
+            Err(e) => err_json(e),
+        };
+    }
     let model = match state.model(form.model.as_deref().or(q.get("model").map(String::as_str))) {
         Ok(m) => m,
         Err(e) => return err_json((StatusCode::NOT_FOUND, e)),
     };
-    // form fields first, query parameters otherwise
-    let keywords = form.keywords.as_deref().or(q.get("keywords").map(String::as_str));
     let tau = form.tau.as_deref().or(q.get("tau").map(String::as_str));
     let boost = match make_boost(&state, &model, keywords, tau, false) {
         Ok(b) => b,
@@ -935,6 +1010,18 @@ async fn openai_transcriptions(
     };
     let audio = form.audio.unwrap_or_default();
     let want_ts = truthy(form.include_timestamps.as_deref().or(q.get("include_timestamps").map(String::as_str)));
+    if let Some(m) = state.poopey_model(form.model.as_deref().or(q.get("model").map(String::as_str))) {
+        // `keywords` (ours) wins; otherwise OpenAI's `prompt` is read as a list of boost words
+        let (words, loose) = match form.keywords.as_deref().or(q.get("keywords").map(String::as_str)) {
+            Some(k) => (Some(k), false),
+            None => (form.prompt.as_deref(), true),
+        };
+        let score = form.boost_score.as_deref().or(q.get("boost_score").map(String::as_str));
+        return match poopey::submit(&state, m, audio, words, score, loose).await {
+            Ok(r) => (StatusCode::OK, Json(r.openai())),
+            Err(e) => err_json(e),
+        };
+    }
     let model = match state.model(form.model.as_deref().or(q.get("model").map(String::as_str))) {
         Ok(m) => m,
         Err(e) => return err_json((StatusCode::NOT_FOUND, e)),
@@ -978,12 +1065,21 @@ async fn openai_transcriptions(
 }
 
 async fn models(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let info: serde_json::Map<String, serde_json::Value> =
-        state.models.iter().map(|m| (m.name.clone(), serde_json::to_value(m.model.info()).unwrap())).collect();
+    let info: serde_json::Map<String, serde_json::Value> = state
+        .models
+        .iter()
+        .map(|m| (m.name.clone(), serde_json::to_value(m.model.info()).unwrap()))
+        .chain(state.poopey.iter().map(|m| (m.name.clone(), m.info())))
+        .collect();
+    // the default model's
+    let backend = match state.poopey_model(None) {
+        Some(m) => m.model.backend(),
+        None => state.models.first().map(|m| m.model.backend()).unwrap_or_default(),
+    };
     Json(serde_json::json!({
-        "models": state.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
-        "default": state.models[0].name,
-        "backend": state.models[0].model.backend(),
+        "models": state.model_names(),
+        "default": state.default_model,
+        "backend": backend,
         "info": info,
     }))
 }
@@ -1004,7 +1100,7 @@ async fn healthz(State(state): State<Arc<AppState>>) -> (StatusCode, Json<serde_
     let draining = state.draining.load(Ordering::Relaxed);
     let body = serde_json::json!({
         "status": if draining { "draining" } else { "ok" }, "workers": state.workers, "batch": state.batch,
-        "models": state.models.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
+        "models": state.model_names(),
         "served": state.served.load(Ordering::Relaxed), "inflight": state.inflight.load(Ordering::Relaxed),
     });
     (if draining { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(body))
@@ -1106,6 +1202,13 @@ fn parse_model_arg(s: &str) -> (String, PathBuf) {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(p) = &args.precision {
+        if !typhoon_asr::precision::is_choice(p) {
+            eprintln!("--precision takes {}", typhoon_asr::precision::CHOICES);
+            std::process::exit(2);
+        }
+        std::env::set_var("TYPHOON_PRECISION", p); // read once, before the first model is loaded
+    }
     if let Some(b) = &args.beam {
         if typhoon_asr::decoder::BeamCfg::parse(b).is_none() {
             eprintln!("--beam takes N[,margin[,ctc_weight[,prune[,dur_margin]]]]");
@@ -1152,7 +1255,7 @@ async fn main() -> Result<()> {
             // config.json + model.safetensors; an ASR checkpoint's config carries an `encoder` section
             .filter(|p| std::fs::read_to_string(p.join("config.json")).ok()
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                .map_or(false, |c| c.get("encoder").is_some()))
+                .map_or(false, |c| c.get("encoder").is_some()) || typhoon_asr::poopey::is_poopey_dir(p))
             .collect();
         found.sort();
         for p in found {
@@ -1163,9 +1266,16 @@ async fn main() -> Result<()> {
         anyhow::bail!("no model: pass --model NAME=DIR (repeatable) or --models-dir DIR");
     }
     let mut loaded = Vec::new();
+    let mut loaded_poopey = Vec::new();
+    // the default model: the first one named, unless --default-model names another
+    let mut default_model = parse_model_arg(&specs[0]).0;
     for spec in &specs {
         let (name, dir) = parse_model_arg(spec);
         let t = Instant::now();
+        if typhoon_asr::poopey::is_poopey_dir(&dir) {
+            loaded_poopey.push(Arc::new(poopey::Loaded::load(name, &dir)?));
+            continue;
+        }
         let model = Arc::new(Model::load(&dir)?);
         eprintln!("model `{name}` loaded from {} in {:.0} ms, backend {}, {}", dir.display(), t.elapsed().as_secs_f64() * 1000.0, model.backend(), serde_json::to_string(&model.info())?);
         let batcher = if args.batch_decode > 0 { Some(Batcher::new(args.batch_decode)) } else { None };
@@ -1174,10 +1284,12 @@ async fn main() -> Result<()> {
     if let Some(d) = &args.default_model {
         match loaded.iter().position(|m| &m.name == d) {
             Some(i) => { let m = loaded.remove(i); loaded.insert(0, m); }
-            None => anyhow::bail!("--default-model {d}: not among the loaded models {:?}", loaded.iter().map(|m| m.name.as_str()).collect::<Vec<_>>()),
+            None if loaded_poopey.iter().any(|m| &m.name == d) => {}
+            None => anyhow::bail!("--default-model {d}: not among the loaded models {:?}", loaded.iter().map(|m| m.name.as_str()).chain(loaded_poopey.iter().map(|m| m.name.as_str())).collect::<Vec<_>>()),
         }
+        default_model = d.clone();
     }
-    let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+    let (tx, rx) = crossbeam_channel::unbounded::<Work>();
     let (max_batch, max_seconds) = (args.batch.max(1), args.batch_seconds);
     if max_batch > 1 {
         eprintln!("batching: a worker takes up to {max_batch} waiting requests ({max_seconds} s of audio) per pass");
@@ -1206,8 +1318,13 @@ async fn main() -> Result<()> {
         for m in &loaded {
             for _ in 0..args.workers * 2 {
                 let (rt, rr) = oneshot::channel();
-                tx.send(Job { input: JobInput::Wav(wav.clone()), model: m.clone(), boost: None, enqueued: Instant::now(), reply: rt }).unwrap();
+                tx.send(Work::Job(Job { input: JobInput::Wav(wav.clone()), model: m.clone(), boost: None, enqueued: Instant::now(), reply: rt })).unwrap();
                 waits.push(rr);
+            }
+        }
+        for m in &loaded_poopey {
+            for _ in 0..args.workers * 2 {
+                waits.push(poopey::warm_up(&tx, m.clone(), wav.clone()));
             }
         }
         for w in waits {
@@ -1220,6 +1337,8 @@ async fn main() -> Result<()> {
     let state = Arc::new(AppState {
         tx,
         models: loaded,
+        poopey: loaded_poopey,
+        default_model,
         workers: args.workers,
         batch: max_batch,
         served: AtomicU64::new(0),

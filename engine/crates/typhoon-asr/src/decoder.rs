@@ -212,6 +212,15 @@ impl TransducerDecoder {
         n
     }
 
+    /// The decoder's linears in 8 bits (`TYPHOON_PRECISION=int8`); returns how many.
+    pub fn enable_int8(&mut self) -> usize {
+        let mut n = 0;
+        for l in [&mut self.lstm.hh, &mut self.joint_enc, &mut self.joint_pred, &mut self.joint_out] {
+            n += l.enable_int8() as usize;
+        }
+        n
+    }
+
     /// logits[b, :] = W_out · relu(enc_proj[t+b] + pred_proj) + b_out for b in 0..nb
     fn joint_block(&self, enc_proj: &Mat, t: usize, nb: usize, pred_proj: &[f32], hidden: &mut Mat, logits: &mut Mat) {
         let jh = self.joint_out.in_f;

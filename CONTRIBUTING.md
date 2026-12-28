@@ -5,7 +5,8 @@ Bug reports, measurements on hardware we have not tried, and pull requests are w
 ## Reporting a problem
 
 Please include what `GET /v1/models` (or the first line the command line prints) says about the
-backend — `amx-bf16`, `f32 (Accelerate)` or `f32 (gemm crate)` — the CPU model, the operating
+backend — `amx-bf16`, `f32 (packed AVX-512)`, `f32 (packed AVX2)`, `f32 (Accelerate)` or
+`f32 (gemm crate)` — the CPU model, the operating
 system, and the checkpoint. If a transcript looks wrong, the most useful thing is the output of
 `typhoon-asr verify` for that checkpoint ([docs/verification.md](docs/verification.md)): it
 says at which stage the engine and NeMo part ways.

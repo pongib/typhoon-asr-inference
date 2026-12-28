@@ -10,6 +10,10 @@ every token on every 80 ms frame, which is what a keyword can be aligned against
 checkpoint has no such head; `GET /v1/models` says `"keyword_boosting": true` for a model that can
 boost, and a request with a list for a model that cannot is answered with a 400.
 
+A PoopeyASR model takes `keywords` too, as the words of its own word boost: another mechanism
+(a beam search over the model's character places), described in [poopeyasr.md](poopeyasr.md).
+Everything below is about the hybrid FastConformer checkpoints.
+
 ## Sending a list
 
 `keywords` goes with the request, as a query parameter or a form field, on `/v1/transcribe`,

@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- **`--precision int8`.** On request the linear layers run in 8 bits (`i8k.rs`): the weights
+  quantised once with a scale per output, every row of an input by itself with a scale and an
+  offset, the sums in integers. On a CPU with VNNI and no AMX that is two to nearly three times
+  the f32 path (`typhoon-asr-edge` 95 → 227 seconds of sound a second at one thread,
+  `typhoon-asr-realtime` 38 → 102, PoopeyASR 47 → 97), about what an AMX machine does by default;
+  on the AMX int8 tiles it is 2 to 27 % ahead of bf16. The character error rate over 2,105
+  held-out clips stays within a few hundredths of a point for all three models (12.08 against
+  12.12 %, 11.26 against 11.25 %, 8.30 against 8.28 %); one transcript in eight or so is written
+  differently. The default is unchanged. `typhoon-asr --precision int8 ...`, the same option on
+  the server, or `TYPHOON_PRECISION=int8`. [docs/performance.md](docs/performance.md#in-8-bits)
+- The decoder's products split across threads by the size of the weight they read (they never
+  split before on the f32 path): `typhoon-asr-edge` in f32 at four threads went from 180 to 250
+  seconds of sound a second, `typhoon-asr-realtime` from 99 to 110. PoopeyASR's attention reads
+  the keys and the values of a head as packed streams, and its first convolution keeps its sums
+  in registers: 6 to 7 % faster with AMX, 3 to 5 % in f32. Every transcript is the one before.
+- **The f32 path is fast.** An x86-64 CPU without AMX used to multiply through a general-purpose
+  library that rearranged every weight on every call. It now runs the engine's own f32 kernels
+  over weights packed once (`f32k.rs`), in AVX-512 or in AVX2 with FMA, whichever the CPU has,
+  with the attention products on the same kernels and the vector math in the same width. A
+  block's rows of x are copied a fixed distance apart before the product, so that the kernel
+  reaches them from one moving pointer, and the first block of a product asks for the weights a
+  panel ahead ([docs/architecture.md](docs/architecture.md#the-f32-kernels)). On a Sapphire
+  Rapids VM with AMX switched off, `typhoon-asr-edge` went from 63 to 179 seconds of sound a
+  second at four threads and `typhoon-asr-realtime` from 39 to 99, which is 2.4 and 2.1 times
+  NeMo on PyTorch; an AVX2-only build is 2.1 and 1.8 times PyTorch held to AVX2; PoopeyASR is
+  1.3 times PyTorch on that path, 1.2 times with AVX2. The f32 transcripts are the ones
+  before (500 of 500 clips, both models), and the AMX path of the FastConformer models is as it
+  was (1.00 to 1.01 of its speed, the same transcripts).
+  On the f32 path the default thread count is one a physical core. `TYPHOON_F32_ISA=avx2` makes
+  the engine run as on a CPU without AVX-512. [docs/performance.md](docs/performance.md#without-amx)
+- PoopeyASR: GELU is computed 16 (or 8) values at a time with the bits of the scalar code, the
+  second front-end convolution goes through the f32 kernel, and so do the attention products.
+  With AMX the model went from 76 to 102 seconds of sound a second at one thread and from 203 to
+  253 at four.
+- **PoopeyASR checkpoints.** The engine runs a second model family, Paxa PoopeyASR by Paxa Labs
+  (50.5M parameters, Thai and English, a time span for every syllable), from its model repository
+  as downloaded: whole clips, recordings of any length (cut at pauses, as the model's package
+  does), the model's own stream in chunks of 640 ms, and its word boost. `transcribe`, `bench`,
+  `stream` and `verify` take such a directory, and so does the server on its three endpoints
+  (`keywords` are the boost words, `boost_score` their weight; answers carry `syllables`). The
+  module (`typhoon_asr::poopey`) is a port of the model's reference code; `verify` checks it
+  against that code stage by stage, and on the f32 path the texts are the reference's. Nothing changes for the FastConformer models: their code
+  path is the same, and so are their timings. [docs/poopeyasr.md](docs/poopeyasr.md)
+- `/v1/models` lists models of both families; the default model may be of either. In the server's
+  code the queue carries `Work` (a request or a task) and the WebSocket side of a streaming
+  session with an engine thread is `session_engine`.
 - The Dockerfile builds on a machine without AVX-512. The default image is compiled for Sapphire
   Rapids, and that flag used to reach the build scripts as well, which then could not run on the
   machine that builds (a laptop, a CI runner, an emulated build). The build now names its target,

@@ -8,7 +8,9 @@
 //!
 //! Needs exported weights: `models/typhoon-asr-realtime` (an offline checkpoint: sessions decoded
 //! per segment through the worker pool) and `models/typhoon-asr-edge-streaming` (cache-aware
-//! sessions on a thread of their own). A test is skipped when its weights are absent.
+//! sessions on a thread of their own); for the other model family, `models/paxa-poopeyasr-50m`
+//! (a PoopeyASR checkpoint as downloaded: its own stream on a thread of the session). A test is
+//! skipped when its weights are absent.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -445,4 +447,43 @@ async fn sessions_of_an_offline_checkpoint() {
 async fn sessions_of_a_cache_aware_checkpoint() {
     every_scenario("typhoon-asr-edge-streaming").await;
     sessions_end_when_the_server_stops("typhoon-asr-edge-streaming").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sessions_of_a_poopey_checkpoint() {
+    every_scenario("paxa-poopeyasr-50m").await;
+    sessions_end_when_the_server_stops("paxa-poopeyasr-50m").await;
+}
+
+/// A PoopeyASR checkpoint answers the request endpoints through the same queue and workers, in
+/// its own shape (syllables with their times), and takes `keywords` as its word boost.
+#[test]
+fn a_poopey_checkpoint_answers_requests() {
+    let Some(server) = serve_with("paxa-poopeyasr-50m", &["--max-audio", "40"]) else { return };
+    let (status, body) = http_get(server.port, "/v1/models").expect("/v1/models");
+    assert_eq!(status, 200);
+    let models: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(models["default"], "paxa-poopeyasr-50m", "{models}");
+    assert_eq!(models["info"]["paxa-poopeyasr-50m"]["family"], "poopeyasr", "{models}");
+    // a tone is no speech: what matters is the shape of the answer
+    let (status, body) = http_post(server.port, "/v1/transcribe", &wav(&tone(1.5))).expect("an answer");
+    assert_eq!(status, 200, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["model"], "paxa-poopeyasr-50m");
+    assert_eq!(answer["audio_seconds"].as_f64(), Some(1.5));
+    assert!(answer["text"].is_string() && answer["syllables"].is_array() && answer["timestamps"]["word"].is_array(), "{answer}");
+    assert!(answer.get("keywords").is_none(), "no list was sent: {answer}");
+    // boost words: those found are listed, a word the model cannot write is named
+    let (status, body) = http_post(server.port, "/v1/transcribe?keywords=B2B,hello&boost_score=3", &wav(&tone(1.5))).expect("an answer");
+    assert_eq!(status, 200, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert!(answer["keywords"].is_array(), "{answer}");
+    assert_eq!(answer["keywords_left_out"], serde_json::json!(["B2B"]), "{answer}");
+    let (status, body) = http_post(server.port, "/v1/transcribe?keywords=hello&boost_score=much", &wav(&tone(1.5))).expect("an answer");
+    assert_eq!(status, 400, "{body}");
+    // a recording longer than the model's 30 s is read in pieces; one over the server's limit is refused
+    let (status, body) = http_post(server.port, "/v1/transcribe", &wav(&tone(35.0))).expect("an answer");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = http_post(server.port, "/v1/transcribe", &wav(&tone(45.0))).expect("an answer");
+    assert_eq!(status, 413, "{body}");
 }

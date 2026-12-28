@@ -157,6 +157,16 @@ pub async fn ws_handler(
     if *state.stop.borrow() {
         return (StatusCode::SERVICE_UNAVAILABLE, "the server is shutting down: connect again").into_response();
     }
+    if let Some(m) = state.poopey_model(q.get("model").map(String::as_str)) {
+        // a PoopeyASR model streams with its own chunked stream (`poopey::stream_thread`)
+        let boost = match crate::poopey::boost_of(&m, q.get("keywords").map(String::as_str), q.get("boost_score").map(String::as_str), false) {
+            Ok(b) => b,
+            Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+        };
+        let ws = ws.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE);
+        let name = m.name.clone();
+        return ws.on_upgrade(move |socket| session_engine(socket, state, name, "poopey", move |rx, tx| crate::poopey::stream_thread(m, boost, rx, tx)));
+    }
     let model = match state.model(q.get("model").map(String::as_str)) {
         Ok(m) => m,
         Err(e) => return (StatusCode::NOT_FOUND, e).into_response(),
@@ -172,7 +182,7 @@ pub async fn ws_handler(
     ws.on_upgrade(move |socket| session(socket, state, model, boost))
 }
 
-enum Cmd {
+pub(crate) enum Cmd {
     Audio(Vec<f32>),
     /// end of a segment (`emit`: it had speech, send its final)
     Cut { emit: bool },
@@ -265,16 +275,22 @@ fn stream_thread(model: Arc<LoadedModel>, boost: Option<JobBoost>, mut rx: mpsc:
 /// session's backlog and no more. A message's packets wait in `outbox` for room in that queue, and
 /// the socket is not read while any of them waits: a client that is faster than the engine is held
 /// back by TCP, and the events of the engine keep flowing meanwhile.
-async fn session_cache(mut socket: WebSocket, state: Arc<AppState>, model: Arc<LoadedModel>, boost: Option<JobBoost>) {
+async fn session_cache(socket: WebSocket, state: Arc<AppState>, model: Arc<LoadedModel>, boost: Option<JobBoost>) {
+    let name = model.name.clone();
+    session_engine(socket, state, name, "cache-aware", move |cmd_rx, ev_tx| stream_thread(model, boost, cmd_rx, ev_tx)).await
+}
+
+/// `session_cache` for any engine that streams on a thread of its own: `engine` gets the
+/// session's commands and sends its events (`kind` is what `ready` calls the streaming).
+pub(crate) async fn session_engine<F>(mut socket: WebSocket, state: Arc<AppState>, name: String, kind: &'static str, engine: F)
+where
+    F: FnOnce(mpsc::Receiver<Cmd>, mpsc::UnboundedSender<serde_json::Value>) + Send + 'static,
+{
     let _open = Open::new(&state);
     let limits = state.stream;
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<serde_json::Value>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>((limits.backlog / PACKET).max(1));
-    let name = model.name.clone();
-    {
-        let model = model.clone();
-        std::thread::Builder::new().name("stream".into()).spawn(move || stream_thread(model, boost, cmd_rx, ev_tx)).expect("stream thread");
-    }
+    std::thread::Builder::new().name("stream".into()).spawn(move || engine(cmd_rx, ev_tx)).expect("stream thread");
     let mut seg = Segmenter::new();
     let mut outbox: VecDeque<Cmd> = VecDeque::new();
     let mut finals_sent = 0usize;
@@ -284,7 +300,7 @@ async fn session_cache(mut socket: WebSocket, state: Arc<AppState>, model: Arc<L
     let t0 = Instant::now();
     // the last message of the client, or the moment the socket was read again after a wait for the engine
     let mut heard = tokio::time::Instant::now();
-    let _ = socket.send(Message::Text(json!({"type": "ready", "model": name, "streaming": "cache-aware"}).to_string())).await;
+    let _ = socket.send(Message::Text(json!({"type": "ready", "model": name, "streaming": kind}).to_string())).await;
     loop {
         let reading = !ended && outbox.is_empty();
         tokio::select! {
@@ -523,7 +539,7 @@ async fn session(mut socket: WebSocket, state: Arc<AppState>, model: Arc<LoadedM
     let submit = |state: &Arc<AppState>, res_tx: &mpsc::UnboundedSender<DecodeResult>, segment: usize, kind: &'static str, start: usize, end: usize, samples: Vec<f32>| {
         let (tx, rx) = oneshot::channel();
         let job = Job { input: JobInput::Samples(samples), model: model.clone(), boost: boost.clone(), enqueued: Instant::now(), reply: tx };
-        if state.tx.send(job).is_err() {
+        if state.tx.send(crate::Work::Job(job)).is_err() {
             return false;
         }
         let res_tx = res_tx.clone();

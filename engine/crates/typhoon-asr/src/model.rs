@@ -116,6 +116,8 @@ pub struct Model {
     pub tokenizer: Tokenizer,
     pub amx_layers: usize,
     pub int8_layers: usize,
+    /// linear layers in 8 bits (`TYPHOON_PRECISION=int8`, `i8k`)
+    pub q8_layers: usize,
     /// linears on the Accelerate f32 path (Apple Silicon)
     pub accel_layers: usize,
     /// parameters in the checkpoint (f32 elements of model.safetensors, front-end buffers excluded)
@@ -328,6 +330,18 @@ impl Model {
         };
         let mut n_amx = 0usize;
         let mut n_i8 = 0usize;
+        // `TYPHOON_PRECISION=int8`: every linear layer in 8 bits (`i8k`): the subsampling's and
+        // the encoder blocks' here, the decoder's and the CTC head's below. A layer packed that
+        // way takes no other packing.
+        let mut q8_layers = 0usize;
+        if crate::precision::int8() {
+            q8_layers += encoder.pre_encode.enable_int8();
+            for l in encoder.layers.iter_mut() {
+                for lin in [&mut l.ff1.lin1, &mut l.ff1.lin2, &mut l.ff2.lin1, &mut l.ff2.lin2, &mut l.attn.qkv, &mut l.attn.pos, &mut l.attn.out, &mut l.conv.pw1, &mut l.conv.pw2] {
+                    q8_layers += lin.enable_int8() as usize;
+                }
+            }
+        }
         // TYPHOON_INT8 = "ff" (feed-forward only) | "all" (every encoder projection)
         let int8_mode = std::env::var("TYPHOON_INT8").unwrap_or_default();
         if crate::amx::amx_available() {
@@ -408,7 +422,9 @@ impl Model {
             let n_tok = decoder.joint_out.out_f - decoder.durations.len();
             decoder.script = tokenizer.pieces.iter().map(|p| crate::patch::script_class(p)).chain(std::iter::repeat(0)).take(n_tok).collect();
         }
-        if crate::amx::amx_available() && std::env::var("TYPHOON_DEC_F32").is_err() {
+        if crate::precision::int8() {
+            q8_layers += decoder.enable_int8();
+        } else if crate::amx::amx_available() && std::env::var("TYPHOON_DEC_F32").is_err() {
             amx_layers += decoder.enable_amx();
         } else if amx_layers == 0 {
             accel_layers += decoder.enable_accelerate();
@@ -424,7 +440,9 @@ impl Model {
                     return Err(anyhow!("ctc head feat_in {} != d_model {}", cc.feat_in, d));
                 }
                 let mut head = CtcHead { proj: Linear::new(n, cc.feat_in, wt, Some(b)), blank: cc.blank_id };
-                if crate::amx::amx_available() && std::env::var("TYPHOON_DEC_F32").is_err() {
+                if crate::precision::int8() {
+                    q8_layers += head.proj.enable_int8() as usize;
+                } else if crate::amx::amx_available() && std::env::var("TYPHOON_DEC_F32").is_err() {
                     amx_layers += head.enable_amx();
                 } else if amx_layers == 0 {
                     accel_layers += head.enable_accelerate();
@@ -453,7 +471,7 @@ impl Model {
             Some(v) => crate::patch::PatchCfg::parse(&v).filter(|_| ctc.is_some()),
             None => ctc.as_ref().map(|_| crate::patch::PatchCfg::preset()),
         };
-        let mut m = Model { cfg, mel, encoder, decoder, ctc, spotter, booster: None, beam, patch, loop_guard, tokenizer, amx_layers, int8_layers, accel_layers, n_params };
+        let mut m = Model { cfg, mel, encoder, decoder, ctc, spotter, booster: None, beam, patch, loop_guard, tokenizer, amx_layers, int8_layers, q8_layers, accel_layers, n_params };
         m.booster = crate::pipeline::Booster::new(&m, dir, crate::pipeline::PipelineCfg::default())?;
         Ok(m)
     }
@@ -503,12 +521,18 @@ impl Model {
     }
 
     pub fn backend(&self) -> String {
-        if self.int8_layers > 0 {
+        if self.q8_layers > 0 {
+            let rest = if self.amx_layers > 0 { format!(" + amx-bf16 ({} linears)", self.amx_layers) } else if self.accel_layers > 0 { format!(" + f32 ({} linears)", self.accel_layers) } else { String::new() };
+            format!("int8 ({}, {} linears W8A8){rest}", crate::i8k::kernels(), self.q8_layers)
+        } else if self.int8_layers > 0 {
             format!("amx-int8 ({} linears W8A8) + bf16 ({} linears)", self.int8_layers, self.amx_layers - self.int8_layers)
         } else if self.amx_layers > 0 {
             format!("amx-bf16 ({} linears)", self.amx_layers)
         } else if self.accel_layers > 0 {
-            format!("f32 (Accelerate, {} linears)", self.accel_layers)
+            match crate::f32k::isa() {
+                Some(isa) if cfg!(not(target_os = "macos")) => format!("f32 (packed {}, {} linears)", isa.name(), self.accel_layers),
+                _ => format!("f32 (Accelerate, {} linears)", self.accel_layers),
+            }
         } else {
             "f32 (gemm crate)".to_string()
         }

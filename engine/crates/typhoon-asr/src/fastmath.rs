@@ -279,6 +279,158 @@ mod avx512 {
     }
 }
 
+/// AVX2 with FMA (x86-64 without AVX-512): the same formulas as the AVX-512 code above, eight
+/// lanes at a time with fused multiply-adds in the same places, so a lane computes exactly what
+/// an AVX-512 lane does. What is left over at the end of a slice goes through the scalar code.
+#[cfg(target_arch = "x86_64")]
+mod avx2 {
+    use core::arch::x86_64::*;
+
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn exp8(x: __m256) -> __m256 {
+        let x = _mm256_min_ps(_mm256_max_ps(x, _mm256_set1_ps(-87.0)), _mm256_set1_ps(88.0));
+        let k = _mm256_floor_ps(_mm256_fmadd_ps(x, _mm256_set1_ps(super::LOG2E), _mm256_set1_ps(0.5)));
+        let r = _mm256_fnmadd_ps(k, _mm256_set1_ps(super::LN2_HI), x);
+        let r = _mm256_fnmadd_ps(k, _mm256_set1_ps(super::LN2_LO), r);
+        let mut p = _mm256_set1_ps(0.001_388_889);
+        p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.008_333_334));
+        p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.041_666_668));
+        p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.166_666_67));
+        p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.5));
+        p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0));
+        p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0));
+        let ki = _mm256_cvtps_epi32(k);
+        let e = _mm256_castsi256_ps(_mm256_slli_epi32::<23>(_mm256_add_epi32(ki, _mm256_set1_epi32(127))));
+        _mm256_mul_ps(e, p)
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn lstm_gates(pre: &[f32], tb: &[f32], hsz: usize, c: &mut [f32], h: &mut [f32]) {
+        let one = _mm256_set1_ps(1.0);
+        let two = _mm256_set1_ps(2.0);
+        let sigmoid = |v: __m256| _mm256_div_ps(one, _mm256_add_ps(one, exp8(_mm256_sub_ps(_mm256_setzero_ps(), v))));
+        let tanh = |v: __m256| _mm256_sub_ps(one, _mm256_div_ps(two, _mm256_add_ps(one, exp8(_mm256_mul_ps(two, v)))));
+        let mut j = 0;
+        while j < hsz {
+            let ld = |off: usize| _mm256_add_ps(_mm256_loadu_ps(pre.as_ptr().add(off + j)), _mm256_loadu_ps(tb.as_ptr().add(off + j)));
+            let ig = sigmoid(ld(0));
+            let fg = sigmoid(ld(hsz));
+            let gg = tanh(ld(2 * hsz));
+            let og = sigmoid(ld(3 * hsz));
+            let cv = _mm256_loadu_ps(c.as_ptr().add(j));
+            let cn = _mm256_fmadd_ps(fg, cv, _mm256_mul_ps(ig, gg));
+            _mm256_storeu_ps(c.as_mut_ptr().add(j), cn);
+            _mm256_storeu_ps(h.as_mut_ptr().add(j), _mm256_mul_ps(og, tanh(cn)));
+            j += 8;
+        }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn silu_inplace(x: &mut [f32]) {
+        let n = x.len();
+        let p = x.as_mut_ptr();
+        let one = _mm256_set1_ps(1.0);
+        let mut i = 0;
+        while i + 8 <= n {
+            let v = _mm256_loadu_ps(p.add(i));
+            let e = exp8(_mm256_sub_ps(_mm256_setzero_ps(), v));
+            _mm256_storeu_ps(p.add(i), _mm256_div_ps(v, _mm256_add_ps(one, e)));
+            i += 8;
+        }
+        while i < n {
+            *p.add(i) = super::silu(*p.add(i));
+            i += 1;
+        }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn glu_into(a: &[f32], g: &[f32], out: &mut [f32]) {
+        let n = out.len();
+        let one = _mm256_set1_ps(1.0);
+        let mut i = 0;
+        while i + 8 <= n {
+            let av = _mm256_loadu_ps(a.as_ptr().add(i));
+            let gv = _mm256_loadu_ps(g.as_ptr().add(i));
+            let e = exp8(_mm256_sub_ps(_mm256_setzero_ps(), gv));
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_div_ps(av, _mm256_add_ps(one, e)));
+            i += 8;
+        }
+        while i < n {
+            out[i] = a[i] * super::sigmoid(g[i]);
+            i += 1;
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn hsum(v: __m256) -> f32 {
+        let mut lanes = [0.0f32; 8];
+        _mm256_storeu_ps(lanes.as_mut_ptr(), v);
+        lanes.iter().sum()
+    }
+
+    /// x[i] = exp(x[i] - m); returns the sum
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn exp_sub_sum(x: &mut [f32], m: f32) -> f32 {
+        let n = x.len();
+        let p = x.as_mut_ptr();
+        let mv = _mm256_set1_ps(m);
+        let mut acc = _mm256_setzero_ps();
+        let mut i = 0;
+        while i + 8 <= n {
+            let e = exp8(_mm256_sub_ps(_mm256_loadu_ps(p.add(i)), mv));
+            _mm256_storeu_ps(p.add(i), e);
+            acc = _mm256_add_ps(acc, e);
+            i += 8;
+        }
+        let mut s = hsum(acc);
+        while i < n {
+            let e = super::exp(*p.add(i) - m);
+            *p.add(i) = e;
+            s += e;
+            i += 1;
+        }
+        s
+    }
+
+    /// LayerNorm of one row whose length is a multiple of 8 (`x` and `y` may be the same row).
+    #[target_feature(enable = "avx2,fma")]
+    pub unsafe fn layernorm_row(x: *const f32, cols: usize, gamma: &[f32], beta: &[f32], eps: f32, y: *mut f32) {
+        let nf = cols as f32;
+        let (mut a0, mut a1) = (_mm256_setzero_ps(), _mm256_setzero_ps());
+        let mut c = 0;
+        while c + 16 <= cols {
+            a0 = _mm256_add_ps(a0, _mm256_loadu_ps(x.add(c)));
+            a1 = _mm256_add_ps(a1, _mm256_loadu_ps(x.add(c + 8)));
+            c += 16;
+        }
+        if c < cols {
+            a0 = _mm256_add_ps(a0, _mm256_loadu_ps(x.add(c)));
+        }
+        let mean = hsum(_mm256_add_ps(a0, a1)) / nf;
+        let mv = _mm256_set1_ps(mean);
+        let (mut a0, mut a1) = (_mm256_setzero_ps(), _mm256_setzero_ps());
+        let mut c = 0;
+        while c + 16 <= cols {
+            let (d0, d1) = (_mm256_sub_ps(_mm256_loadu_ps(x.add(c)), mv), _mm256_sub_ps(_mm256_loadu_ps(x.add(c + 8)), mv));
+            a0 = _mm256_fmadd_ps(d0, d0, a0);
+            a1 = _mm256_fmadd_ps(d1, d1, a1);
+            c += 16;
+        }
+        if c < cols {
+            let d0 = _mm256_sub_ps(_mm256_loadu_ps(x.add(c)), mv);
+            a0 = _mm256_fmadd_ps(d0, d0, a0);
+        }
+        let inv = _mm256_set1_ps(1.0 / (hsum(_mm256_add_ps(a0, a1)) / nf + eps).sqrt());
+        let mut c = 0;
+        while c < cols {
+            let v = _mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(x.add(c)), mv), inv);
+            _mm256_storeu_ps(y.add(c), _mm256_fmadd_ps(v, _mm256_loadu_ps(gamma.as_ptr().add(c)), _mm256_loadu_ps(beta.as_ptr().add(c))));
+            c += 8;
+        }
+    }
+}
+
 /// NEON (Apple Silicon and other AArch64): the same formulas as the AVX-512 code above, four
 /// lanes at a time with fused multiply-adds in the same places, so a lane computes exactly what
 /// an AVX-512 lane does.
@@ -410,16 +562,41 @@ mod neon {
 pub fn has_avx512() -> bool {
     use std::sync::OnceLock;
     static F: OnceLock<bool> = OnceLock::new();
-    *F.get_or_init(|| is_x86_feature_detected!("avx512f"))
+    // TYPHOON_F32_ISA=avx2: run as a CPU without AVX-512 would (and without AMX, see `amx`)
+    *F.get_or_init(|| is_x86_feature_detected!("avx512f") && std::env::var("TYPHOON_F32_ISA").map_or(true, |v| v != "avx2"))
+}
+
+/// AVX2 and FMA, for the CPUs that have no AVX-512 (or are told to run without it).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub fn has_avx2() -> bool {
+    use std::sync::OnceLock;
+    static F: OnceLock<bool> = OnceLock::new();
+    *F.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
 }
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) use avx512::silu16;
 
+/// x * sigmoid(x) for 8 lanes: the operations of the AVX2 `silu_inplace`
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2,fma")]
+pub(crate) unsafe fn silu8(v: core::arch::x86_64::__m256) -> core::arch::x86_64::__m256 {
+    use core::arch::x86_64::*;
+    let e = avx2::exp8(_mm256_sub_ps(_mm256_setzero_ps(), v));
+    _mm256_div_ps(v, _mm256_add_ps(_mm256_set1_ps(1.0), e))
+}
+
 pub fn silu_inplace(x: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     if has_avx512() {
         unsafe { avx512::silu_inplace(x) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        unsafe { avx2::silu_inplace(x) };
         return;
     }
     #[cfg(target_arch = "aarch64")]
@@ -440,6 +617,11 @@ pub fn lstm_gates(pre: &[f32], tb: &[f32], hsz: usize, c: &mut [f32], h: &mut [f
     #[cfg(target_arch = "x86_64")]
     if hsz % 16 == 0 && has_avx512() {
         unsafe { avx512::lstm_gates(pre, tb, hsz, c, h) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if hsz % 8 == 0 && !has_avx512() && has_avx2() {
+        unsafe { avx2::lstm_gates(pre, tb, hsz, c, h) };
         return;
     }
     #[cfg(target_arch = "aarch64")]
@@ -467,6 +649,11 @@ pub fn glu_into(a: &[f32], g: &[f32], out: &mut [f32]) {
         unsafe { avx512::glu_into(a, g, out) };
         return;
     }
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        unsafe { avx2::glu_into(a, g, out) };
+        return;
+    }
     #[cfg(target_arch = "aarch64")]
     {
         unsafe { neon::glu_into(a, g, out) };
@@ -489,6 +676,10 @@ pub fn sum_exp_sub(x: &[f32], m: f32) -> f32 {
         #[cfg(target_arch = "x86_64")]
         if has_avx512() {
             return unsafe { avx512::exp_sub_sum(&mut v, m) };
+        }
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            return unsafe { avx2::exp_sub_sum(&mut v, m) };
         }
         let mut s = 0.0f32;
         for e in v.iter_mut() {
@@ -535,6 +726,8 @@ pub fn softmax_inplace_ref(x: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     let s = if has_avx512() {
         unsafe { avx512::exp_sub_sum(x, m) }
+    } else if has_avx2() {
+        unsafe { avx2::exp_sub_sum(x, m) }
     } else {
         let mut s = 0.0f32;
         for v in x.iter_mut() {
@@ -583,6 +776,14 @@ pub unsafe fn layernorm_block(x: *const f32, y: *mut f32, rows: usize, cols: usi
         }
         while r < rows {
             avx512::layernorm_rows::<1>([x.add(r * cols)], cols, gamma, beta, eps, [y.add(r * cols)]);
+            r += 1;
+        }
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if cols % 8 == 0 && !has_avx512() && has_avx2() {
+        while r < rows {
+            avx2::layernorm_row(x.add(r * cols), cols, gamma, beta, eps, y.add(r * cols));
             r += 1;
         }
         return;
@@ -650,6 +851,63 @@ mod tests {
         assert!((silu(1.0) - 0.731_058_6).abs() < 1e-6);
     }
 
+    /// the AVX2 code against the scalar functions, on any CPU that has AVX2 and FMA
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_paths_match_scalar() {
+        if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) {
+            return;
+        }
+        let close = |a: f32, b: f32| (a - b).abs() <= 2e-6 * (1.0 + b.abs());
+        let xs: Vec<f32> = (0..203).map(|i| (i as f32 * 0.731).sin() * 9.0).collect();
+        // SiLU and GLU
+        let mut a = xs.clone();
+        unsafe { avx2::silu_inplace(&mut a) };
+        for (v, x) in a.iter().zip(&xs) {
+            assert!(close(*v, silu(*x)), "silu({x}) = {v}");
+        }
+        let g: Vec<f32> = xs.iter().rev().cloned().collect();
+        let mut out = vec![0f32; xs.len()];
+        unsafe { avx2::glu_into(&xs, &g, &mut out) };
+        for i in 0..xs.len() {
+            assert!(close(out[i], xs[i] * sigmoid(g[i])));
+        }
+        // exp and its sum
+        let mut e = xs.clone();
+        let s = unsafe { avx2::exp_sub_sum(&mut e, 9.0) };
+        let want: Vec<f32> = xs.iter().map(|x| exp(x - 9.0)).collect();
+        for (v, w) in e.iter().zip(&want) {
+            assert!(close(*v, *w));
+        }
+        assert!(close(s, want.iter().sum()));
+        // layer norm
+        for cols in [8usize, 40, 256] {
+            let x: Vec<f32> = (0..cols).map(|i| (i as f32 * 0.37).cos() * 3.0 + 0.5).collect();
+            let gamma: Vec<f32> = (0..cols).map(|i| 1.0 + (i % 5) as f32 * 0.1).collect();
+            let beta: Vec<f32> = (0..cols).map(|i| (i % 3) as f32 * 0.2 - 0.1).collect();
+            let mut want = vec![0f32; cols];
+            layernorm_row(&x, &gamma, &beta, 1e-5, &mut want);
+            let mut got = vec![0f32; cols];
+            unsafe { avx2::layernorm_row(x.as_ptr(), cols, &gamma, &beta, 1e-5, got.as_mut_ptr()) };
+            for (v, w) in got.iter().zip(&want) {
+                assert!((v - w).abs() <= 1e-5 * (1.0 + w.abs()), "layer norm of {cols}: {v} vs {w}");
+            }
+        }
+        // LSTM cell
+        let hsz = 24;
+        let pre: Vec<f32> = (0..4 * hsz).map(|i| (i as f32 * 0.21).sin() * 2.0).collect();
+        let tb: Vec<f32> = (0..4 * hsz).map(|i| (i as f32 * 0.13).cos()).collect();
+        let c0: Vec<f32> = (0..hsz).map(|i| (i as f32 * 0.4).sin()).collect();
+        let (mut c1, mut h1) = (c0.clone(), vec![0f32; hsz]);
+        unsafe { avx2::lstm_gates(&pre, &tb, hsz, &mut c1, &mut h1) };
+        let tanh = |x: f32| 1.0 - 2.0 / (1.0 + exp(2.0 * x));
+        for j in 0..hsz {
+            let (i, f, g, o) = (sigmoid(pre[j] + tb[j]), sigmoid(pre[hsz + j] + tb[hsz + j]), tanh(pre[2 * hsz + j] + tb[2 * hsz + j]), sigmoid(pre[3 * hsz + j] + tb[3 * hsz + j]));
+            let c = f * c0[j] + i * g;
+            assert!(close(c1[j], c) && close(h1[j], o * tanh(c)), "lstm lane {j}");
+        }
+    }
+
     #[test]
     fn vector_paths_match_scalar() {
         let xs: Vec<f32> = (0..1000).map(|i| (i as f32 - 500.0) * 0.02).collect();
@@ -690,10 +948,20 @@ mod tests {
             }
             let mut got = vec![0.0f32; rows * cols];
             unsafe { layernorm_block(x.as_ptr(), got.as_mut_ptr(), rows, cols, &g, &bt, 1e-5) };
-            assert!(got.iter().zip(want.iter()).all(|(p, q)| p.to_bits() == q.to_bits()), "layernorm {rows}x{cols}");
+            // the AVX-512 kernel gives the reference's bits, as does the kernel of every other
+            // architecture; the AVX2 one (a CPU without AVX-512, or TYPHOON_F32_ISA=avx2) adds up
+            // in another order
+            #[cfg(target_arch = "x86_64")]
+            let exact = has_avx512();
+            #[cfg(not(target_arch = "x86_64"))]
+            let exact = true;
+            let same = |p: &f32, q: &f32| if exact { p.to_bits() == q.to_bits() } else { (p - q).abs() <= 1e-5 * (1.0 + q.abs()) };
+            assert!(got.iter().zip(want.iter()).all(|(p, q)| same(p, q)), "layernorm {rows}x{cols}");
             let mut inplace = x.clone();
             unsafe { layernorm_block(inplace.as_ptr(), inplace.as_mut_ptr(), rows, cols, &g, &bt, 1e-5) };
-            assert!(inplace.iter().zip(want.iter()).all(|(p, q)| p.to_bits() == q.to_bits()), "layernorm in place {rows}x{cols}");
+            assert!(inplace.iter().zip(want.iter()).all(|(p, q)| same(p, q)), "layernorm in place {rows}x{cols}");
+            // and in place it is the same computation, on either kernel
+            assert!(inplace.iter().zip(got.iter()).all(|(p, q)| p.to_bits() == q.to_bits()), "layernorm in place against not in place {rows}x{cols}");
         }
         let mut y = vec![0.0f32; 37];
         let x37: Vec<f32> = (0..37).map(|i| i as f32).collect();

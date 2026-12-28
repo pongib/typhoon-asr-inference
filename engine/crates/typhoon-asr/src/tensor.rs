@@ -166,6 +166,11 @@ pub struct Linear {
     /// Accelerate path: this weight is used once per utterance, so it is multiplied from a staged
     /// copy (see `accel::sgemm_staged`); false for the decoder's weights, which stay warm
     pub staged: bool,
+    /// the weight in panels for the packed f32 kernels (`f32k`): x86-64 without AMX
+    pub packed_f32: Option<crate::f32k::PackedF32>,
+    /// the weight in 8 bits for the int8 kernels (`i8k`: VNNI, and the AMX tiles where the CPU
+    /// has them); when set, every product of this layer is computed in 8 bits
+    pub packed_q8: Option<crate::i8k::PackedQ8>,
 }
 
 impl Linear {
@@ -174,21 +179,34 @@ impl Linear {
         if let Some(b) = &b {
             assert_eq!(b.len(), out_f, "Linear bias shape");
         }
-        Linear { out_f, in_f, w, b, packed: None, packed_i8: None, w_bf16: None, w_i8: None, w_t: None, staged: false }
+        Linear { out_f, in_f, w, b, packed: None, packed_i8: None, w_bf16: None, w_i8: None, w_t: None, staged: false, packed_f32: None, packed_q8: None }
     }
 
     /// Pack a bf16 copy of the weight for the AMX kernel (no-op when AMX is unavailable).
     pub fn enable_amx(&mut self) -> bool {
+        if self.packed_q8.is_some() {
+            return false; // this layer computes in 8 bits (`enable_int8`)
+        }
         if crate::amx::amx_available() {
             self.packed = crate::amx::PackedBf16::pack(&self.w, self.out_f, self.in_f);
         }
         self.packed.is_some()
     }
 
-    /// Apple Silicon: keep the weight as B[in_f][out_f], the layout Accelerate multiplies fastest,
-    /// and release the [out_f][in_f] original (no-op elsewhere or with TYPHOON_NO_ACCELERATE=1).
+    /// The f32 fast path of a machine without AMX. Apple Silicon: keep the weight as
+    /// B[in_f][out_f], the layout Accelerate multiplies fastest, and release the [out_f][in_f]
+    /// original (not with TYPHOON_NO_ACCELERATE=1). x86-64: pack the weight for the f32 kernels
+    /// of `f32k` (AVX-512 or AVX2, whichever the CPU has). Elsewhere nothing: the portable product.
     pub fn enable_accelerate(&mut self, staged: bool) -> bool {
+        if self.packed_q8.is_some() {
+            return false; // this layer computes in 8 bits (`enable_int8`)
+        }
         self.staged = staged;
+        #[cfg(not(target_os = "macos"))]
+        if self.packed_f32.is_none() && !self.w.is_empty() {
+            self.packed_f32 = crate::f32k::PackedF32::pack(&self.w, self.out_f, self.in_f);
+            return self.packed_f32.is_some();
+        }
         #[cfg(target_os = "macos")]
         if crate::accel::available() && self.w_t.is_none() && !self.w.is_empty() {
             let (n, k) = (self.out_f, self.in_f);
@@ -203,6 +221,15 @@ impl Linear {
             self.w = Vec::new();
         }
         self.w_t.is_some()
+    }
+
+    /// Quantise and pack the weight for the int8 kernels of `i8k` (no-op on a CPU without VNNI).
+    /// A layer packed this way needs none of the other packings.
+    pub fn enable_int8(&mut self) -> bool {
+        if self.packed_q8.is_none() && !self.w.is_empty() {
+            self.packed_q8 = crate::i8k::PackedQ8::pack(&self.w, self.out_f, self.in_f);
+        }
+        self.packed_q8.is_some()
     }
 
     /// Pack int8 (W8A8) tiles for the AMX int8 kernel.
@@ -288,6 +315,13 @@ impl Linear {
     }
 
     pub fn forward_act_into(&self, x: &Mat, act: crate::amx::Act, y: &mut Mat) {
+        if let Some(p) = &self.packed_q8 {
+            assert_eq!(x.cols, self.in_f);
+            assert_eq!(y.rows, x.rows);
+            assert_eq!(y.cols, self.out_f);
+            crate::i8k::linear_q8_act(&x.data, x.rows, p, self.b.as_deref(), act, &mut y.data);
+            return;
+        }
         if let (Some(p), true) = (&self.packed_i8, x.rows > 4 || self.w_bf16.is_none()) {
             assert_eq!(x.cols, self.in_f);
             assert_eq!(y.rows, x.rows);
@@ -328,6 +362,10 @@ impl Linear {
                     }
                 }
             }
+            return;
+        }
+        if let Some(p) = &self.packed_q8 {
+            crate::i8k::linear_q8(&x.data, x.rows, p, self.b.as_deref(), &mut y.data);
             return;
         }
         #[cfg(target_arch = "x86_64")]
@@ -400,6 +438,10 @@ impl Linear {
         }
         if let Some(p) = &self.packed {
             crate::amx::linear_bf16(&x.data, x.rows, p, self.b.as_deref(), &mut y.data);
+            return;
+        }
+        if let Some(p) = &self.packed_f32 {
+            crate::f32k::linear_f32(&x.data, x.rows, p, self.b.as_deref(), &mut y.data);
             return;
         }
         // B = Wᵀ : element (k, n) lives at w[n * in_f + k]  -> row stride 1, col stride in_f

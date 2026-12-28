@@ -31,6 +31,11 @@ RNN-T transducer with a 640-wide LSTM prediction network. Both pass `verify` aga
 the AMX path and on the f32 path, and their `config.json`, `vocab.json` and `tokenizer.json` are
 tracked the same way.
 
+One model of another architecture is supported beside the family: Paxa PoopeyASR (50.5M
+parameters, Thai and English, syllable times). Its repository is read as it is downloaded and has
+a page of its own, [poopeyasr.md](poopeyasr.md); the rest of this page is about the FastConformer
+checkpoints.
+
 ## Exporting a checkpoint
 
 ```bash
@@ -171,4 +176,5 @@ More on the method: [verification.md](verification.md).
 
 The checkpoints belong to their authors and are distributed under the terms on their model cards.
 The small JSON files tracked under `models/` are derived from those checkpoints and are covered by
-the same terms; see [models/README.md](../models/README.md).
+the same terms; see [models/README.md](../models/README.md). PoopeyASR's weights are Paxa Labs'
+(CC BY-SA 4.0, a gated repository); nothing of them is tracked here.

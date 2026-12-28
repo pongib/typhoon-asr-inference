@@ -74,7 +74,11 @@ println!("{}", transcript.text); // also: tokens, frames, timing
 | `cli` | on | the `typhoon-asr` program |
 | `server` | on | the `typhoon-asr-server` program |
 
+The engine also runs Paxa PoopeyASR (Thai and English, a time span for every syllable; module
+`typhoon_asr::poopey`): the model repository as downloaded is the model directory.
+
 Models, benchmarks, the server's API, keyword boosting and how the engine is checked against NeMo:
 [github.com/pongib/typhoon-asr-inference](https://github.com/pongib/typhoon-asr-inference).
-The code is licensed under the Apache License 2.0. The checkpoints are not part of this package;
-they have their own licence (see their model cards).
+The code is licensed under the Apache License 2.0; the PoopeyASR module is a port of that model's
+reference code by Paxa Labs (NOTICE). The checkpoints are not part of this package; they have
+their own licence (see their model cards).

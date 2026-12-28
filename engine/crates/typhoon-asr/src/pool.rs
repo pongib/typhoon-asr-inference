@@ -158,14 +158,43 @@ pub fn init(threads: usize) -> usize {
 /// Threads to use when the caller does not say: every core, except on macOS, where the matrix
 /// products run inside Accelerate (one coprocessor per core cluster, not one per core) and the
 /// pool only spreads the remaining work - two threads take most of that gain and more mostly
-/// spin (M2 Pro).
+/// spin (M2 Pro) - and except on the f32 path of an x86-64 machine with hyper-threading, which
+/// gets one thread a physical core: two threads of one core share its two FMA units, and the
+/// second only adds waiting (on four cores with eight hyper-threads, eight threads were up to
+/// 13 % slower than four). The AMX path keeps every hyper-thread, as measured for it.
 pub fn default_threads() -> usize {
     let n = thread::available_parallelism().map_or(1, |n| n.get());
     if cfg!(target_os = "macos") {
         n.min(2)
+    } else if cfg!(target_arch = "x86_64") && !crate::amx::amx_available() {
+        physical_cores().map_or(n, |c| c.clamp(1, n))
     } else {
         n
     }
+}
+
+/// The physical cores among the CPUs this process may run on (Linux: from the kernel's topology
+/// files); None where that cannot be read.
+pub fn physical_cores() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: a zeroed cpu_set_t is a valid empty set, and the call fills at most its size
+        let cpus: Vec<usize> = unsafe {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) != 0 {
+                return None;
+            }
+            (0..libc::CPU_SETSIZE as usize).filter(|c| libc::CPU_ISSET(*c, &set)).collect()
+        };
+        let mut cores = std::collections::BTreeSet::new();
+        for c in cpus {
+            let read = |what: &str| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{c}/topology/{what}")).ok().and_then(|s| s.trim().parse::<i64>().ok());
+            cores.insert((read("physical_package_id")?, read("core_id")?));
+        }
+        return (!cores.is_empty()).then_some(cores.len());
+    }
+    #[allow(unreachable_code)]
+    None
 }
 
 fn pool() -> &'static Pool {

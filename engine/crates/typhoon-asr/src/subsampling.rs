@@ -142,6 +142,16 @@ impl DwStridingSubsampling {
         n
     }
 
+    /// The pointwise projections and the output projection in 8 bits (`TYPHOON_PRECISION=int8`).
+    pub fn enable_int8(&mut self) -> usize {
+        let mut n = 0;
+        for l in self.pw.iter_mut() {
+            n += l.enable_int8() as usize;
+        }
+        n += self.out.enable_int8() as usize;
+        n
+    }
+
     /// Apple Silicon: switch the pointwise convs and the output projection to the Accelerate layout.
     pub fn enable_accelerate(&mut self) -> usize {
         let mut n = 0;
@@ -348,7 +358,7 @@ impl DwStridingSubsampling {
 fn conv0_row(sv: &[f32], n_pos: usize, w: &[f32], bias: &[f32], c: usize, out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     {
-        if c % 16 == 0 && std::arch::is_x86_feature_detected!("avx512f") {
+        if c % 16 == 0 && crate::fastmath::has_avx512() {
             unsafe { conv0_row_avx512(sv, n_pos, w, bias, c, out) };
             return;
         }
@@ -401,7 +411,7 @@ unsafe fn conv0_row_avx512(sv: &[f32], n_pos: usize, w: &[f32], bias: &[f32], c:
 fn conv0_position(taps: &[(f32, usize)], w: &[f32], bias: &[f32], c: usize, out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     {
-        if c % 16 == 0 && std::arch::is_x86_feature_detected!("avx512f") {
+        if c % 16 == 0 && crate::fastmath::has_avx512() {
             unsafe { conv0_position_avx512(taps, w, bias, c, out) };
             return;
         }
@@ -423,7 +433,7 @@ fn conv0_position(taps: &[(f32, usize)], w: &[f32], bias: &[f32], c: usize, out:
 fn dw_position(taps: &[(usize, usize)], x: &[f32], w: &[f32], bias: &[f32], c: usize, out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     {
-        if c % 16 == 0 && std::arch::is_x86_feature_detected!("avx512f") {
+        if c % 16 == 0 && crate::fastmath::has_avx512() {
             unsafe { dw_position_avx512(taps, x, w, bias, c, out) };
             return;
         }

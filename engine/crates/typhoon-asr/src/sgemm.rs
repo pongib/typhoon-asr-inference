@@ -1,80 +1,8 @@
 //! Small f32 GEMM for the attention products (K = 64 or K = T): C[m,n] (+)= A[m,k] · B[k,n]
 //! with A row-major (row stride `a_rs`) and B given as [k][n] rows (row stride `b_rs`, n
-//! contiguous). AVX-512 register-blocked micro-kernel: 24 rows x 16 columns of C live in zmm
-//! accumulators, one B row load + 24 broadcast-FMAs per k. Exact f32 (no bf16 anywhere).
-
-#[cfg(target_arch = "x86_64")]
-mod avx512 {
-    use core::arch::x86_64::*;
-
-    /// One MR x 16 block over the full K. `mask` selects the valid columns (n tail).
-    #[target_feature(enable = "avx512f")]
-    unsafe fn block<const MR: usize>(k: usize, a: *const f32, a_rs: usize, b: *const f32, b_rs: usize, c: *mut f32, c_rs: usize, mask: u16, accumulate: bool) {
-        let mut acc = [_mm512_setzero_ps(); MR];
-        if accumulate {
-            for i in 0..MR {
-                acc[i] = _mm512_maskz_loadu_ps(mask, c.add(i * c_rs));
-            }
-        }
-        for l in 0..k {
-            let bv = _mm512_maskz_loadu_ps(mask, b.add(l * b_rs));
-            for i in 0..MR {
-                acc[i] = _mm512_fmadd_ps(_mm512_set1_ps(*a.add(i * a_rs + l)), bv, acc[i]);
-            }
-        }
-        for i in 0..MR {
-            _mm512_mask_storeu_ps(c.add(i * c_rs), mask, acc[i]);
-        }
-    }
-
-    #[target_feature(enable = "avx512f")]
-    unsafe fn rows_dispatch(mr: usize, k: usize, a: *const f32, a_rs: usize, b: *const f32, b_rs: usize, c: *mut f32, c_rs: usize, mask: u16, acc: bool) {
-        match mr {
-            24 => block::<24>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            23 => block::<23>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            22 => block::<22>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            21 => block::<21>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            20 => block::<20>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            19 => block::<19>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            18 => block::<18>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            17 => block::<17>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            16 => block::<16>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            15 => block::<15>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            14 => block::<14>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            13 => block::<13>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            12 => block::<12>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            11 => block::<11>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            10 => block::<10>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            9 => block::<9>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            8 => block::<8>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            7 => block::<7>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            6 => block::<6>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            5 => block::<5>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            4 => block::<4>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            3 => block::<3>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            2 => block::<2>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            1 => block::<1>(k, a, a_rs, b, b_rs, c, c_rs, mask, acc),
-            _ => {}
-        }
-    }
-
-    #[target_feature(enable = "avx512f")]
-    pub unsafe fn gemm(m: usize, n: usize, k: usize, a: &[f32], a_rs: usize, b: &[f32], b_rs: usize, c: &mut [f32], c_rs: usize, accumulate: bool) {
-        const MR: usize = 24;
-        let mut i = 0;
-        while i < m {
-            let mr = (m - i).min(MR);
-            let mut j = 0;
-            while j < n {
-                let nc = (n - j).min(16);
-                let mask: u16 = if nc == 16 { 0xFFFF } else { (1u16 << nc) - 1 };
-                rows_dispatch(mr, k, a.as_ptr().add(i * a_rs), a_rs, b.as_ptr().add(j), b_rs, c.as_mut_ptr().add(i * c_rs + j), c_rs, mask, accumulate);
-                j += 16;
-            }
-            i += MR;
-        }
-    }
-}
+//! contiguous). On x86-64 it runs on the kernels of the packed linear layers (`f32k`): blocks of
+//! up to 24 rows of A against 16 columns of B in registers with AVX-512, 6 rows with AVX2.
+//! Exact f32 (no bf16 anywhere).
 
 fn gemm_scalar(m: usize, n: usize, k: usize, a: &[f32], a_rs: usize, b: &[f32], b_rs: usize, c: &mut [f32], c_rs: usize, accumulate: bool) {
     for i in 0..m {
@@ -93,18 +21,28 @@ pub fn gemm_bk(m: usize, n: usize, k: usize, a: &[f32], a_rs: usize, b: &[f32], 
     if m == 0 || n == 0 {
         return;
     }
-    debug_assert!(a.len() >= (m - 1) * a_rs + k);
-    debug_assert!(b.len() >= (k - 1) * b_rs + n);
-    debug_assert!(c.len() >= (m - 1) * c_rs + n);
+    assert!(a.len() >= (m - 1) * a_rs + k, "A is [m][k] with rows a_rs apart");
+    assert!(k == 0 || b.len() >= (k - 1) * b_rs + n, "B is [k][n] with rows b_rs apart");
+    assert!(c.len() >= (m - 1) * c_rs + n, "C is [m][n] with rows c_rs apart");
     #[cfg(target_os = "macos")]
     if crate::accel::available() {
         crate::accel::sgemm(m, n, k, a, a_rs, b, b_rs, false, c, c_rs, accumulate);
         return;
     }
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx512f") {
-        unsafe { avx512::gemm(m, n, k, a, a_rs, b, b_rs, c, c_rs, accumulate) };
-        return;
+    match crate::f32k::isa() {
+        // (the kernels the packed linear layers run on: one choice for the whole f32 path)
+        Some(isa) => {
+            // SAFETY: the slices cover what the product reads and writes (asserted above)
+            unsafe { crate::f32k::gemm_rows(isa, m, n, k, a.as_ptr(), a_rs, b.as_ptr(), b_rs, c.as_mut_ptr(), c_rs, accumulate) };
+            return;
+        }
+        None if std::arch::is_x86_feature_detected!("avx512f") => {
+            // (the packed linear kernels are switched off; the attention products keep theirs)
+            unsafe { crate::f32k::gemm_rows(crate::f32k::Isa::Avx512, m, n, k, a.as_ptr(), a_rs, b.as_ptr(), b_rs, c.as_mut_ptr(), c_rs, accumulate) };
+            return;
+        }
+        None => {}
     }
     gemm_scalar(m, n, k, a, a_rs, b, b_rs, c, c_rs, accumulate)
 }
@@ -124,6 +62,19 @@ mod tests {
             gemm_scalar(m, n, k, &a, k + 3, &b, n + 5, &mut c2, n + 2, true);
             for (x, y) in c1.iter().zip(c2.iter()) {
                 assert!((x - y).abs() < 1e-3 * (1.0 + y.abs()), "{m}x{n}x{k}: {x} vs {y}");
+            }
+            // the AVX2 kernel, on any CPU that has it
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+                for acc in [true, false] {
+                    let mut got = vec![0.5f32; m * (n + 2)];
+                    let mut want = got.clone();
+                    unsafe { crate::f32k::gemm_rows(crate::f32k::Isa::Avx2, m, n, k, a.as_ptr(), k + 3, b.as_ptr(), n + 5, got.as_mut_ptr(), n + 2, acc) };
+                    gemm_scalar(m, n, k, &a, k + 3, &b, n + 5, &mut want, n + 2, acc);
+                    for (x, y) in got.iter().zip(want.iter()) {
+                        assert!((x - y).abs() < 1e-3 * (1.0 + y.abs()), "avx2 {m}x{n}x{k} acc {acc}: {x} vs {y}");
+                    }
+                }
             }
         }
     }

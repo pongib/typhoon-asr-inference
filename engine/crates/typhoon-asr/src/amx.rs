@@ -101,7 +101,7 @@ static AMX_OK: OnceLock<bool> = OnceLock::new();
 /// True when the CPU has AMX-BF16 and the kernel granted tile-data permission.
 pub fn amx_available() -> bool {
     *AMX_OK.get_or_init(|| {
-        if std::env::var("TYPHOON_NO_AMX").is_ok() {
+        if std::env::var("TYPHOON_NO_AMX").is_ok() || std::env::var("TYPHOON_F32_ISA").is_ok_and(|v| v == "avx2") || crate::precision::precision() == crate::precision::Precision::F32 {
             return false;
         }
         detect()
@@ -191,7 +191,7 @@ fn order_m_outer() -> bool {
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-unsafe fn ensure_tiles() {
+pub(crate) unsafe fn ensure_tiles() {
     TILES_CONFIGURED.with(|c| {
         if !c.get() {
             let cfg = TileCfg::full();

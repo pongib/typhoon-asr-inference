@@ -1,0 +1,16 @@
+typhoon-asr-inference
+
+This product includes software derived from the following work:
+
+Paxa PoopeyASR by Paxa Labs
+Copyright 2026 Paxa Labs (https://paxalabs.com)
+https://github.com/paxalabs/paxa-poopeyasr
+https://huggingface.co/paxalabs/paxa-poopeyasr-50m
+Licensed under the Apache License, Version 2.0.
+
+  The module engine/crates/typhoon-asr/src/poopey (and the code of the command line and the
+  server that serves it) is a Rust port of the model's reference inference code: infer.py of
+  the model repository, and boost.py, api.py and subtitles.py of the poopeyasr package.
+
+  The model weights are not part of this repository and are not distributed with it. They are
+  published by Paxa Labs under Creative Commons Attribution-ShareAlike 4.0 International.

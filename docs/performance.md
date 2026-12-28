@@ -271,8 +271,8 @@ core. NeMo on the same machine takes 230 ms at one thread, 91 ms at four and 102
 
 Long form (TVSpeech, 23.7 s per utterance): 233 ms at one thread and **81 ms** at eight.
 
-Without AMX — the portable f32 path, which is what an x86-64 CPU older than Sapphire Rapids or an
-AMD CPU gets — the same utterances take about 86 ms at four threads.
+Without AMX — what an x86-64 CPU older than Sapphire Rapids or an AMD CPU gets — the engine runs
+its f32 kernels: [Without AMX](#without-amx).
 
 ### Server
 
@@ -336,12 +336,109 @@ macOS 27.2 and with the 33M checkpoints, came out about a tenth faster.
 More threads help little because the products run on one matrix coprocessor per core cluster, so
 the command line defaults to two.
 
+## Without AMX
+
+An x86-64 CPU without AMX — Intel before Sapphire Rapids, every AMD CPU — takes the f32 path: the
+engine's own kernels over weights packed once, in AVX-512 or in AVX2 with FMA, whichever the CPU
+has ([architecture.md](architecture.md#the-f32-kernels)). Nothing is rounded to fewer bits, and
+the transcripts are those of the f32 path before (500 of 500 identical for both models below).
+
+Measured on the c3-standard-8 of the other sections with AMX switched off (`TYPHOON_NO_AMX=1`), on
+2026-12-27 and 28, with nothing else running: 500 held-out clips of GigaSpeech 2 Thai (2,502 s, 5.0 s a
+clip), one clip after another, the best of three rounds. Seconds of sound per second of work;
+PyTorch is NeMo 2.7.3 on PyTorch 2.15.0 for the two FastConformer models (greedy decoding, one
+clip at a time) and the model's own code for PoopeyASR, fp32, with as many threads, all run on
+this machine:
+
+| model | threads | PyTorch | this engine, f32 | × | the f32 path before (`gemm` crate) |
+|---|---:|---:|---:|---:|---:|
+| `typhoon-asr-edge` | 1 | 35.1 | **95.4** | 2.7 | 49.3 |
+| `typhoon-asr-edge` | 4 | 74.4 | **249.5** | 3.4 | 63.1 |
+| `typhoon-asr-edge` | 8 | 70.3 | **248.6** | 3.5 | 48.7 |
+| `typhoon-asr-realtime` | 1 | 17.8 | **37.9** | 2.1 | 17.9 |
+| `typhoon-asr-realtime` | 4 | 46.5 | **109.8** | 2.4 | 39.4 |
+| `typhoon-asr-realtime` | 8 | 40.5 | **109.1** | 2.7 | 33.7 |
+| PoopeyASR 50M | 1 | 34.9 | **47.4** | 1.36 | 24.3 |
+| PoopeyASR 50M | 4 | 108.0 | **140.5** | 1.30 | 54.6 |
+| PoopeyASR 50M | 8 | 104.4 | **133.7** | 1.28 | 49.6 |
+
+`typhoon-asr-edge` is decoded with patch decoding, its default; with greedy decoding, which is
+what NeMo's number is, the engine does 103.9, 264.7 and 264.9. The machine has four physical cores
+and eight hyper-threads: at "8" the engine was given eight threads here, and its default on this
+path is four. (PyTorch and the last column were timed a day before the engine's column, on the
+same machine in the same state.)
+
+**AVX2 only.** The same machine with a build for AVX2 machines (`-C target-cpu=x86-64-v3`) that
+is told to run without AVX-512 (`TYPHOON_F32_ISA=avx2`), against PyTorch held to AVX2
+(`ONEDNN_MAX_CPU_ISA=AVX2`, `MKL_ENABLE_INSTRUCTIONS=AVX2`); a CPU that really has no AVX-512 has
+other caches and clock speeds, so this shows the kernels, not such a machine:
+
+| model | threads | PyTorch, AVX2 | this engine, AVX2 | × |
+|---|---:|---:|---:|---:|
+| `typhoon-asr-edge` | 1 | 31.2 | **62.8** | 2.0 |
+| `typhoon-asr-edge` | 4 | 71.9 | **189.7** | 2.6 |
+| `typhoon-asr-realtime` | 1 | 14.3 | **22.4** | 1.6 |
+| `typhoon-asr-realtime` | 4 | 40.3 | **76.5** | 1.9 |
+| PoopeyASR 50M | 1 | 24.7 | **30.0** | 1.21 |
+| PoopeyASR 50M | 4 | 85.0 | **100.4** | 1.18 |
+
+The FastConformer models are two to three and a half times as fast as NeMo on either
+instruction set. PoopeyASR is ahead of PyTorch by a fifth to a third: that model is nearly all
+matrix products, which PyTorch hands to a well-tuned library, so there is less overhead to win
+back, and what is left in f32 is small — the layers that do four fifths of the work run within
+3 % of what the kernel does with everything in the cache, and the rest waits for 200 MB of
+weights to come from memory for every clip. With AMX the same machine does 236, 111 and 109 seconds of sound a second at one thread
+for the three models; in 8 bits a CPU without AMX comes close to that ([below](#in-8-bits)).
+
+## In 8 bits
+
+`--precision int8` computes the linear layers in 8 bits
+([architecture.md](architecture.md#the-int8-kernels)): on the VNNI instructions of a CPU without
+AMX, and on the AMX int8 tiles where there are any. It is not the default, because the results
+are no longer the model's to float precision; it is the fastest path on both kinds of CPU.
+
+The machine and the 500 clips of the section above, on 2026-12-28, the best of three rounds;
+seconds of sound per second of work at 1 / 4 / 8 threads:
+
+| model | f32, no AMX | **int8, no AMX** | × | AMX bf16 (the default) | **int8, AMX** | × |
+|---|---:|---:|---:|---:|---:|---:|
+| `typhoon-asr-edge` | 95.4 / 249.5 / 248.6 | **226.8 / 485.2 / 477.6** | 2.4 / 1.9 / 1.9 | 236.0 / 497.8 / 499.1 | **270.0 / 515.0 / 510.1** | 1.14 / 1.03 / 1.02 |
+| `typhoon-asr-realtime` | 37.9 / 109.8 / 109.1 | **102.3 / 262.6 / 258.6** | 2.7 / 2.4 / 2.4 | 110.9 / 275.7 / 273.1 | **140.8 / 309.6 / 306.1** | 1.27 / 1.12 / 1.12 |
+| PoopeyASR 50M | 47.4 / 140.5 / 133.7 | **96.8 / 259.5 / 265.1** | 2.0 / 1.8 / 2.0 | 109.1 / 269.1 / 264.1 | **120.2 / 302.6 / 304.4** | 1.10 / 1.12 / 1.15 |
+
+A CPU without AMX runs about as fast in 8 bits as a CPU with AMX does by default. Against
+PyTorch on the same machine, at one thread: the 33M model in 8 bits without AMX is 6.5 times
+NeMo, the 115M model 5.7 times, PoopeyASR 2.8 times (2.4 at four threads).
+
+A build without AVX-512 (`-C target-cpu=x86-64-v3`, told to run as such) uses AVX-VNNI with
+256-bit registers, which Intel CPUs have since Alder Lake; measured on the same machine, so this
+shows the kernels and not such a CPU. At 1 / 4 threads: `typhoon-asr-edge` 62.8 / 189.7 in f32
+and **146.5 / 354.4** in 8 bits, `typhoon-asr-realtime` 22.4 / 76.5 and **63.7 / 183.4**,
+PoopeyASR 30.0 / 100.4 and **65.4 / 199.4**: 1.9 to 2.8 times the f32 kernels there as well.
+
+**What it does to the transcripts.** 2,105 held-out clips of GigaSpeech 2 Thai (the 500 above are
+among them), greedy decoding, the character error rate against the set's transcripts and the
+transcripts that are the f32 path's:
+
+| model | f32 | AMX bf16 | int8 |
+|---|---:|---:|---:|
+| `typhoon-asr-edge` | 12.12 % | 12.11 %, 97.1 % the same | 12.08 %, 85.8 % the same |
+| `typhoon-asr-realtime` | 11.25 % | 11.24 %, 99.0 % the same | 11.26 %, 90.8 % the same |
+| PoopeyASR 50M | 8.28 % | 8.28 %, 97.4 % the same | 8.30 %, 90.4 % the same |
+
+The error rate does not move by more than a few hundredths of a point, which is what one run
+differs from another by: the 8-bit path on a CPU without AVX-512 (AVX-VNNI) reads 12.11, 11.32
+and 8.26 % on the same clips. What changes is that one clip in eight or so is written
+differently where two readings are close; with patch decoding, the 33M model's default, 11.72 %
+against 11.70 % in f32. On one machine the transcripts are the same whichever int8 kernel runs
+(tiles against AVX-512 VNNI: 2,105 of 2,105, every model).
+
 ## Other platforms
 
-Everything that is neither an AMX machine nor macOS takes the portable f32 path through the `gemm`
-crate. It gives the same result and nobody has tuned it. One data point, Linux on ARM (a container
-on the same M2 Pro, four threads): `verify` ALL MATCH, transcripts identical to the macOS build's,
-124 ms per gs2_bench utterance — about four times the Accelerate number.
+x86-64 without AVX2 and Linux on ARM take the portable f32 path through the `gemm` crate. It gives
+the same result and nobody has tuned it. One data point, Linux on ARM (a container on the same M2
+Pro, four threads): `verify` ALL MATCH, transcripts identical to the macOS build's, 124 ms per
+gs2_bench utterance — about four times the Accelerate number.
 
 ## With NeMo 2.4.0 and PyTorch 2.8.0
 

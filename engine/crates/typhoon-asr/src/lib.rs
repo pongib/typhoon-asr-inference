@@ -14,6 +14,9 @@
 //! (rel-pos MHSA) -> greedy transducer decode (LSTM prediction net + joint, with duration logits
 //! for TDT) or CTC greedy -> SentencePiece detok.
 //!
+//! A second model family has a module of its own, [`poopey`]: Paxa PoopeyASR (Thai and English,
+//! a time span for every syllable), whole clips, a live stream and word boost.
+//!
 //! The package is also what `cargo install typhoon-asr` installs: the command line
 //! (`typhoon-asr`) and the server (`typhoon-asr-server`) are its two programs, behind
 //! the default features `cli` and `server`. As a library:
@@ -36,6 +39,8 @@ pub mod aligned;
 pub mod amx;
 pub mod decoder;
 pub mod encoder;
+pub mod f32k;
+pub mod i8k;
 pub mod fastmath;
 pub mod features;
 pub mod kws;
@@ -44,6 +49,8 @@ pub mod model;
 pub mod patch;
 pub mod pipeline;
 pub mod pool;
+pub mod poopey;
+pub mod precision;
 pub mod profile;
 pub mod score;
 pub mod sgemm;

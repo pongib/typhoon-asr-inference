@@ -46,8 +46,12 @@ transcripts must not change.
   streaming variant): per-request keyword boosting, patch decoding (a beam's accuracy at close to
   greedy's cost) and cache-aware streaming — a live stream costs under 1 % of one core.
   [Keyword boosting](#keyword-boosting)
-- **x86-64 and Apple Silicon.** bf16 kernels on Intel AMX (Sapphire Rapids and later), Accelerate
-  and NEON on M-series Macs, a portable f32 path everywhere else. The path is picked at start-up.
+- **x86-64 and Apple Silicon.** bf16 kernels on Intel AMX (Sapphire Rapids and later), f32
+  kernels in AVX-512 or AVX2 on every other x86-64 CPU — two to three times as fast as NeMo there
+  too — Accelerate and NEON on M-series Macs. The path is picked at start-up. On request
+  (`--precision int8`) the linear layers run in 8 bits: a CPU with VNNI but no AMX then does what
+  an AMX machine does by default, at the same error rate.
+  [In 8 bits](docs/performance.md#in-8-bits)
 - **A server in the box.** HTTP with an OpenAI-shaped endpoint, WebSocket streaming with partial
   results, several models in one process, request batching, Prometheus metrics, API keys with
   short-lived browser tokens, a test page for the microphone — and a Dockerfile and a Helm chart
@@ -121,6 +125,12 @@ Transcribe files from the command line:
 # 16 kHz mono wav files in, one JSON line per file out (shortened here)
 typhoon-asr transcribe --model models/typhoon-asr-edge clip.wav
 # {"audio_s":4.4,"file":"clip.wav","text":"มันมาทางซ้ายแล้วก็พุ่งไปทางฝั่งขวามือข้างหน้ารถเขาว่า",...}
+```
+
+```bash
+# the linear layers in 8 bits (a CPU with VNNI or AMX): about twice as fast without AMX;
+# one transcript in eight or so comes out differently, the error rate stays
+typhoon-asr --precision int8 transcribe --model models/typhoon-asr-edge clip.wav
 ```
 
 Or run the server:
@@ -257,6 +267,25 @@ model directory and how to check a checkpoint of your own: [docs/models.md](docs
 The checkpoints are not part of this repository; they have their own licence and terms of use
 (see their model cards).
 
+### PoopeyASR
+
+The engine also runs [Paxa PoopeyASR](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) by Paxa
+Labs, a 50.5M-parameter model of another architecture for Thai and English that gives a time span
+for every syllable: whole clips, recordings of any length, the model's own 640 ms stream and its
+word boost, from the same command line and the same server. The model repository is read as it is
+downloaded, without an export step.
+
+```bash
+hf download paxalabs/paxa-poopeyasr-50m config.json model.safetensors \
+    --local-dir models/paxa-poopeyasr-50m
+typhoon-asr transcribe --model models/paxa-poopeyasr-50m --keywords 'ferdinando' clip.wav
+```
+
+The module is a port of the model's reference code and is checked against it the way the
+FastConformer path is checked against NeMo: on the f32 path every activation agrees to float
+precision and the texts are the reference's. What is supported, the answers of the server, the
+checks and the timings: [docs/poopeyasr.md](docs/poopeyasr.md).
+
 ## The server
 
 | Endpoint | What it does |
@@ -388,7 +417,9 @@ Details, and what the Lean and TLA+ models cover and leave open:
 The short version, with the long one in [docs/architecture.md](docs/architecture.md):
 
 - Matrix products run on AMX tiles in bf16, with weights pre-packed into the tile layout and every
-  tile on a cache-line boundary (a misaligned tile loads 6.5× slower).
+  tile on a cache-line boundary (a misaligned tile loads 6.5× slower). Without AMX they run on
+  the engine's own f32 kernels, or in 8 bits on VNNI, where one instruction does the work of four
+  f32 ones.
 - What bounds the engine is memory, not arithmetic — one core cannot pull weights from L3 and DRAM
   as fast as the tiles can multiply them — so the work went into reading every weight once: fused
   epilogues, a feed-forward module that never materialises its hidden matrix, per-token decoder
@@ -425,15 +456,19 @@ The short version, with the long one in [docs/architecture.md](docs/architecture
 
 - Built for the Typhoon ASR family: NeMo FastConformer encoders with 8× depthwise-striding
   subsampling, a BPE vocabulary, and an RNN-T or hybrid TDT + CTC head. It is not a general NeMo
-  runtime; another architecture needs code.
+  runtime; another architecture needs code. One other architecture has that code: PoopeyASR
+  ([docs/poopeyasr.md](docs/poopeyasr.md)), without the features that are built on a transducer
+  (keyword pipelines, patch and beam decoding, batching).
 - Greedy decoding for RNN-T checkpoints (what the model cards report); beam and patch decoding
   exist for hybrid checkpoints.
 - The encoder attends over the whole utterance, so the cost of one pass grows faster than the
   audio. The server takes up to five minutes of audio per request (`--max-audio`); send longer
   recordings as segments, or stream them (the WebSocket endpoint segments at pauses by itself).
 - Linux and macOS. The AMX path needs Linux 5.16 or newer on Sapphire Rapids or later; other x86-64
-  CPUs and Linux on ARM take the portable f32 path, which is correct but several times slower and
-  not tuned. Windows is untested.
+  CPUs take the f32 kernels (AVX-512, or AVX2 with FMA), two to three times slower than AMX and
+  still ahead of PyTorch ([docs/performance.md](docs/performance.md#without-amx)), or, with
+  `--precision int8` on a CPU that has VNNI, the int8 kernels, about as fast as AMX. Linux on ARM
+  takes a portable f32 path that is correct and not tuned. Windows is untested.
 - Version 0.x: command-line flags and JSON fields may still change.
 
 ## Contributing
@@ -449,6 +484,11 @@ The models are the work of the Typhoon team; the engine follows the reference im
 their architecture in [NVIDIA NeMo](https://github.com/NVIDIA/NeMo) and is checked against it. The
 verified keyword-boosting pipeline is a Rust port of a Python reference pipeline written by the
 model's authors.
+
+The PoopeyASR module is a Rust port of the reference inference code of
+[Paxa PoopeyASR](https://github.com/paxalabs/paxa-poopeyasr) by Paxa Labs (Apache License 2.0),
+credited in [NOTICE](NOTICE). Its weights are Paxa Labs' and are published under CC BY-SA 4.0;
+they are not part of this repository.
 
 ## Citation
 

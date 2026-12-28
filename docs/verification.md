@@ -57,6 +57,11 @@ of the normalised features). Everything after the front end is the same computat
 clips checked that way, four per checkpoint, the decoded tokens were NeMo's on eleven. What the
 difference does over whole test sets is in the next section.
 
+**PoopeyASR.** The other model family is held to its own reference in the same way: the
+reference is what the model's `infer.py` computes, and `verify` compares every stage, the text,
+the stream and, with the model's package, the boost words and the reading of long recordings
+([poopeyasr.md](poopeyasr.md#checked-against-the-reference)).
+
 ## 2. Transcripts and error rates over whole test sets
 
 `bench` writes every hypothesis; `baseline/bench_nemo.py --mode cer` does the same for NeMo, and

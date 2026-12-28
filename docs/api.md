@@ -30,9 +30,11 @@ for browsers.
 | `--samples DIR` | serve `DIR` at `/samples/`; the test page offers the clips its `index.json` lists |
 | `--patch [SPEC]`, `--beam SPEC`, `--loop-guard`, `--kws-pipeline verified\|card` | decoding and keyword options of hybrid checkpoints, see [models.md](models.md) and [keyword-boosting.md](keyword-boosting.md) |
 | `--att-context L,R` | the attention context of streaming checkpoints trained with several, e.g. `70,6` for 0.48 s of look-ahead ([models.md](models.md#several-look-aheads-in-one-checkpoint)) |
+| `--precision P` | the arithmetic of the linear layers of every model: `auto` (the default: bf16 with AMX, else f32), `f32`, or `int8`, which is faster and writes one transcript in eight or so differently ([performance.md](performance.md#in-8-bits)); `/v1/models` shows what a model runs on |
 
 At start-up the server loads the models, warms every worker with every model, and prints one line
-per model with the backend it picked (`amx-bf16`, `f32 (Accelerate)` or `f32 (gemm crate)`).
+per model with the backend it picked (`amx-bf16`, `f32 (packed AVX-512)` or `f32 (packed AVX2)`,
+`f32 (Accelerate)`, `f32 (gemm crate)`).
 
 ### Batching
 
@@ -69,6 +71,7 @@ which are averaged) is used as it is; anything else goes through ffmpeg. Up to 6
 | `model` | query or form field | which model (default: the server's default model) |
 | `include_timestamps` | query or form field | `true` adds `timestamps.word` |
 | `keywords`, `tau` | query or form field | keyword boosting, hybrid checkpoints only ([keyword-boosting.md](keyword-boosting.md)) |
+| `keywords`, `boost_score` | query or form field | PoopeyASR models: the model's word boost ([poopeyasr.md](poopeyasr.md)) |
 
 ```bash
 curl -s --data-binary @clip.wav 'localhost:8080/v1/transcribe?model=typhoon-asr-edge'
@@ -96,6 +99,10 @@ stages inside the engine. With `include_timestamps=true`:
 Thai is written without spaces, so a "word" here is a subtitle-sized run: a new one starts at a
 SentencePiece word boundary, after a pause of more than 0.48 s, or once the current one is 2 s
 long. Times come from the frames the transducer emitted the tokens on (80 ms resolution).
+
+A PoopeyASR model answers with the same fields and adds `syllables` (the model's syllables with
+their times) and `timestamps.word`; a recording longer than the model's 30 s is read in pieces.
+[poopeyasr.md](poopeyasr.md) has its answer in full.
 
 Errors are JSON with the same message under `error` and `detail`: 400 for audio that cannot be
 decoded or a bad parameter, 401 for a missing or wrong key, 404 for an unknown model, 413 for a
@@ -168,7 +175,12 @@ segment depends on the checkpoint:
   that has been sent never changes. The `final` adds the last partial chunk and, with a keyword
   list, the boosted text of the segment.
 
-The events are the same in both cases, so a client need not know which kind of model it talks to.
+- **PoopeyASR models**: the audio runs through the model's own stream in chunks of 640 ms. A
+  `partial` has the syllables that are final and then the newest ones on their first reading;
+  `settled` counts the leading characters that will not change. The `final` adds the segment's
+  `syllables` ([poopeyasr.md](poopeyasr.md)).
+
+The events are the same in every case, so a client need not know which kind of model it talks to.
 `engine/tools/asr_client.py --stream-file clip.wav` (or `--stream-mic`) is a small reference client
 and `GET /` is a browser one.
 
