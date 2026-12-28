@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - **`--precision int8`.** On request the linear layers run in 8 bits (`i8k.rs`): the weights
   quantised once with a scale per output, every row of an input by itself with a scale and an

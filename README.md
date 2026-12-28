@@ -251,10 +251,13 @@ reproduce all of it: [docs/performance.md](docs/performance.md).
 | [`typhoon-asr-edge-streaming`](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming) | 33M | the same, causal, with chunked attention | TDT + CTC |
 | [`typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) | 115M | FastConformer, 17 layers × 512 | RNN-T |
 | [`typhoon-isan-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime) | 115M | the same, fine-tuned for the Isan dialect | RNN-T |
+| [`paxa-poopeyasr-50m`](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) | 50.5M | Transformer, 8 layers × 384, then 10 × 512 | CTC |
 
-The checkpoints are [typhoon-ai](https://huggingface.co/typhoon-ai)'s on Hugging Face, and each
-is verified against NeMo — the streaming one in all three of its modes: 0.96 s or 0.48 s of
-look-ahead, or full context.
+The first four checkpoints are [typhoon-ai](https://huggingface.co/typhoon-ai)'s on Hugging Face,
+and each is verified against NeMo — the streaming one in all three of its modes: 0.96 s or 0.48 s
+of look-ahead, or full context. The fifth is Paxa Labs' model, of another architecture (blocks
+over the frames, then over the syllables, then the characters of each syllable) and verified
+against its own reference code: [PoopeyASR](#poopeyasr) below.
 
 The engine sizes everything from a model's `config.json`, so one binary serves every checkpoint of
 the family and a server can hold several at once. The two edge checkpoints have a TDT transducer
@@ -283,8 +286,18 @@ typhoon-asr transcribe --model models/paxa-poopeyasr-50m --keywords 'ferdinando'
 
 The module is a port of the model's reference code and is checked against it the way the
 FastConformer path is checked against NeMo: on the f32 path every activation agrees to float
-precision and the texts are the reference's. What is supported, the answers of the server, the
-checks and the timings: [docs/poopeyasr.md](docs/poopeyasr.md).
+precision and the texts are the reference's.
+
+Seconds of sound read per second of work on the GCP `c3-standard-8` of the tables above, over 500
+clips of 5 s, one after another; PyTorch is the model's own code in fp32, run on the same machine:
+
+| Threads | PyTorch | AMX bf16 (the default) | f32, no AMX | int8, no AMX |
+|---:|---:|---:|---:|---:|
+| 1 | 34.9 | **109.1** | 47.4 | 96.8 |
+| 4 | 108.0 | **269.1** | 140.5 | 259.5 |
+
+What is supported, the answers of the server, the checks and the timings:
+[docs/poopeyasr.md](docs/poopeyasr.md).
 
 ## The server
 
@@ -310,9 +323,9 @@ with it:
 
 ```bash
 # the image bakes in the exported models under models/
-docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-server:0.1.1 .
+docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-server:0.1.2 .
 helm install asr engine/deploy/helm/typhoon-asr --namespace speech --create-namespace \
-    --set image.repository=REGISTRY/typhoon-asr-server --set image.tag=0.1.1 \
+    --set image.repository=REGISTRY/typhoon-asr-server --set image.tag=0.1.2 \
     --set apiKey.value="$KEY"
 ```
 

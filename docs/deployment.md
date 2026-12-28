@@ -82,7 +82,7 @@ values; its defaults are the settings this section arrives at.
 
 ```bash
 helm install asr engine/deploy/helm/typhoon-asr --namespace speech --create-namespace \
-  --set image.repository=REGISTRY/typhoon-asr-server --set image.tag=0.1.1 \
+  --set image.repository=REGISTRY/typhoon-asr-server --set image.tag=0.1.2 \
   --set apiKey.value="$KEY" --set autoscaling.enabled=true
 ```
 

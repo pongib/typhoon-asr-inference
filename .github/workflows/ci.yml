@@ -11,24 +11,30 @@ concurrency:
 
 jobs:
   engine:
-    name: build and test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: build and test
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: engine
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
       # No build cache on purpose: engine/.cargo/config.toml compiles for the CPU of the machine
       # that builds (target-cpu=native), and hosted runners of one label are not all the same CPU.
-      # The runners have no AMX, so this exercises the f32 paths (the gemm crate on x86-64,
-      # Accelerate on macOS); the AMX unit tests skip themselves on a CPU without it.
+      # The runners have no AMX, so this exercises the f32 kernels (AVX-512 or AVX2, whichever the
+      # runner's CPU has); the AMX unit tests skip themselves on a CPU without it.
       - run: cargo build --release --locked
       - run: cargo test --release --locked
+      # There is no macOS job: a hosted macOS runner is not always to be had, and a job that never
+      # gets one fails the run. The tree is type-checked for Apple silicon from here instead, the
+      # tests included, which finds what no longer compiles there. It does not run anything: the
+      # Accelerate and NEON paths are only exercised on a Mac.
+      - name: type-check for macOS on Apple silicon
+        run: cargo check --release --locked --all-targets --target aarch64-apple-darwin
+        env:
+          RUSTFLAGS: -C target-cpu=apple-m1
 
   tools:
     name: python tools and the Helm chart

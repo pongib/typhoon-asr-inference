@@ -11,8 +11,8 @@ Build the image and push it where the cluster can pull it:
 
 ```bash
 # from the repository root; every exported model under models/ is baked in
-docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-server:0.1.1 .
-docker push REGISTRY/typhoon-asr-server:0.1.1
+docker build -f engine/deploy/Dockerfile -t REGISTRY/typhoon-asr-server:0.1.2 .
+docker push REGISTRY/typhoon-asr-server:0.1.2
 ```
 
 Then:
@@ -21,7 +21,7 @@ Then:
 helm install asr engine/deploy/helm/typhoon-asr \
   --namespace speech --create-namespace \
   --set image.repository=REGISTRY/typhoon-asr-server \
-  --set image.tag=0.1.1 \
+  --set image.tag=0.1.2 \
   --set apiKey.value="$(openssl rand -hex 24)"
 
 kubectl -n speech rollout status deployment/asr-typhoon-asr

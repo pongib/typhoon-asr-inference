@@ -12,6 +12,7 @@ else — the command line, the server, the tools — takes that directory.
 | [`typhoon-ai/typhoon-asr-edge-streaming`](https://huggingface.co/typhoon-ai/typhoon-asr-edge-streaming) | 33M | TDT + CTC | the streaming variant: one checkpoint with 0.96 s or 0.48 s of look-ahead, or full context |
 | [`typhoon-ai/typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime) | 115M | RNN-T | Thai |
 | [`typhoon-ai/typhoon-isan-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-isan-asr-realtime) | 115M | RNN-T | fine-tuned for the Isan dialect |
+| [`paxalabs/paxa-poopeyasr-50m`](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) | 50.5M | CTC | Thai and English, a time span for every syllable; Paxa Labs' model, of another architecture, read as it is downloaded: [poopeyasr.md](poopeyasr.md) |
 
 The two edge checkpoints are 16 conformer layers × 256 with 4 attention heads, 8× depthwise-striding
 subsampling, an 80-bin log-mel front end, a 2048-piece SentencePiece BPE vocabulary (identity
@@ -31,10 +32,13 @@ RNN-T transducer with a 640-wide LSTM prediction network. Both pass `verify` aga
 the AMX path and on the f32 path, and their `config.json`, `vocab.json` and `tokenizer.json` are
 tracked the same way.
 
-One model of another architecture is supported beside the family: Paxa PoopeyASR (50.5M
-parameters, Thai and English, syllable times). Its repository is read as it is downloaded and has
-a page of its own, [poopeyasr.md](poopeyasr.md); the rest of this page is about the FastConformer
-checkpoints.
+The last row is the one model of another architecture that is supported beside the family: Paxa
+PoopeyASR (50.5M parameters, Thai and English, syllable times) is eight Transformer blocks × 384
+over the frames, a classifier that says where a syllable ends, ten blocks × 512 over the
+syllables and a small decoder that writes each syllable's characters with CTC. It passes `verify`
+against the model's own reference code: on the f32 path every text of 500 clips is the
+reference's. Its repository is read as it is downloaded and has a page of its own,
+[poopeyasr.md](poopeyasr.md); the rest of this page is about the FastConformer checkpoints.
 
 ## Exporting a checkpoint
 
